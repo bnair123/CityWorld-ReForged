@@ -54,7 +54,12 @@ public final class MtrRails {
      * reverse on it (MTR's turn-back rail: the metro's terminal platforms and sidings, where its shuttles reverse).
      */
     public record Rail(Node a, int dirA, Node b, int dirB, boolean platform, boolean siding, int speed, int back,
-            boolean turnBack, boolean cable) {
+            boolean turnBack, boolean cable, String mode) {
+        public Rail(Node a, int dirA, Node b, int dirB, boolean platform, boolean siding, int speed, int back,
+                boolean turnBack, boolean cable) {
+            this(a, dirA, b, dirB, platform, siding, speed, back, turnBack, cable, cable ? "CABLE_CAR" : "TRAIN");
+        }
+
         public Rail(Node a, int dirA, Node b, int dirB, boolean platform, boolean siding, int speed, int back,
                 boolean turnBack) {
             this(a, dirA, b, dirB, platform, siding, speed, back, turnBack, false);
@@ -127,7 +132,7 @@ public final class MtrRails {
             r.addProperty("canConnectRemotely", false);
             r.addProperty("canHaveSignal", true);
             r.add("signalColors", new JsonArray());
-            r.addProperty("transportMode", cable ? "CABLE_CAR" : "TRAIN");
+            r.addProperty("transportMode", mode);
             r.addProperty("stylesMigratedLegacy", true);
             return r;
         }
@@ -601,6 +606,30 @@ public final class MtrRails {
         Node far = ring.get(ring.size() - 1);
         Node end = new Node(car.x(me.daddychurchill.CityWorld.worldgen.CableCarDrawing.SIDING_W, 0), yb, car.z(me.daddychurchill.CityWorld.worldgen.CableCarDrawing.SIDING_W, 0), d);
         rails.add(new Rail(far, (d + 4) % 8, end, (d + 4) % 8, false, true, CABLE_SPEED, CABLE_SPEED, true, true));
+        return rails;
+    }
+
+    /** km/h: a ferry across the water, and along its berths and siding. */
+    static final int FERRY_SPEED = 30, BERTH_SPEED = 10;
+
+    /**
+     * A ferry's water as MTR rails, all two way along the lane: the siding behind the first city's berth, that berth,
+     * the crossing, and the second city's berth (where the boat turns back).
+     */
+    public static List<Rail> ferryRails(me.daddychurchill.CityWorld.worldgen.Ferries.Ferry f, int sea) {
+        int d = f.dx() == 1 ? 0 : 2;
+        int y = me.daddychurchill.CityWorld.worldgen.FerryDrawing.nodeY(sea);
+        int lane = me.daddychurchill.CityWorld.worldgen.Ferries.LANE;
+        int berth = me.daddychurchill.CityWorld.worldgen.Ferries.BERTH, siding = me.daddychurchill.CityWorld.worldgen.Ferries.SIDING;
+        int[] us = { f.tipA() - berth - siding, f.tipA() - berth, f.tipA(), f.tipB(), f.tipB() + berth };
+        Node[] n = new Node[us.length];
+        for (int i = 0; i < us.length; i++)
+            n[i] = new Node(f.x(us[i], lane), y, f.z(us[i], lane), d);
+        List<Rail> rails = new ArrayList<>();
+        rails.add(new Rail(n[0], d, n[1], d, false, true, BERTH_SPEED, BERTH_SPEED, true, false, "BOAT"));
+        rails.add(new Rail(n[1], d, n[2], d, true, false, BERTH_SPEED, BERTH_SPEED, true, false, "BOAT"));
+        rails.add(new Rail(n[2], d, n[3], d, false, false, FERRY_SPEED, FERRY_SPEED, false, false, "BOAT"));
+        rails.add(new Rail(n[3], d, n[4], d, true, false, BERTH_SPEED, BERTH_SPEED, true, false, "BOAT"));
         return rails;
     }
 

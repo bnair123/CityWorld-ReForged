@@ -180,6 +180,65 @@ public final class MtrStations {
         CityWorldMod.LOGGER.info("CityWorld: cable car {} to {} offered to MTR", base, summit);
     }
 
+    // --- the ferries ----------------------------------------------------------------------------------
+
+    /** A ferry waiting for MTR: its two piers and its depot's siding. */
+    private record FerryJob(ResourceKey<Level> dimension, me.daddychurchill.CityWorld.worldgen.Ferries.Ferry ferry, int sea,
+            long depotId, String from, String to) {
+        long key() {
+            return routeKey(depotId);
+        }
+    }
+
+    private static final Map<Long, FerryJob> FERRY_JOBS = new java.util.concurrent.ConcurrentHashMap<>();
+    private static final Set<Long> ferryPlanned = java.util.concurrent.ConcurrentHashMap.newKeySet();
+    /** MTR's two-deck spruce boat; one boat on the crossing, a sailing at most every two game hours. */
+    private static final String FERRY_BOAT = "spruce_boat_medium_two_level";
+    private static final int FERRY_FREQUENCY = 2, FERRY_BOATS = 1, FERRY_COLOUR = 0x1F6F8B;
+
+    private static int[] ferryBox(me.daddychurchill.CityWorld.worldgen.Ferries.Ferry f, int u0, int u1, int v0, int v1) {
+        int xa = f.x(u0, v0), xb = f.x(u1, v1), za = f.z(u0, v0), zb = f.z(u1, v1);
+        return new int[] { Math.min(xa, xb), Math.min(za, zb), Math.max(xa, xb), Math.max(za, zb) };
+    }
+
+    private static int[] ferryPier(me.daddychurchill.CityWorld.worldgen.Ferries.Ferry f, boolean first) {
+        int berth = me.daddychurchill.CityWorld.worldgen.Ferries.BERTH, lane = me.daddychurchill.CityWorld.worldgen.Ferries.LANE;
+        return first ? ferryBox(f, f.tipA() - berth - 1, f.tipA() + 2, -3, lane + 2)
+                : ferryBox(f, f.tipB() - 2, f.tipB() + berth + 1, -3, lane + 2);
+    }
+
+    /** The siding behind the first city's berth, the ferry's depot. */
+    private static int[] ferryDepot(me.daddychurchill.CityWorld.worldgen.Ferries.Ferry f) {
+        int berth = me.daddychurchill.CityWorld.worldgen.Ferries.BERTH, siding = me.daddychurchill.CityWorld.worldgen.Ferries.SIDING;
+        int lane = me.daddychurchill.CityWorld.worldgen.Ferries.LANE;
+        return ferryBox(f, f.tipA() - berth - siding - 1, f.tipA() - berth - 2, lane - 1, lane + 1);
+    }
+
+    /** A ferry, from a chunk of one of its piers as it is drawn (once per ferry): piers, depot, water; its route queued. */
+    public static void offerFerry(WorldGenLevel level, me.daddychurchill.CityWorld.CityWorldGenerator context,
+            me.daddychurchill.CityWorld.worldgen.Ferries.Ferry f, int sea) {
+        if (!enabled())
+            return;
+        ResourceKey<Level> dimension = level.getLevel().dimension();
+        if (!ferryPlanned.add(f.id() ^ dimension.location().hashCode()))
+            return;
+        String a = me.daddychurchill.CityWorld.Support.PlaceNames.ofCity(context, f.a());
+        String b = me.daddychurchill.CityWorld.Support.PlaceNames.ofCity(context, f.b());
+        a = a == null ? "City" : a.replace('|', '/');
+        b = b == null ? "City" : b.replace('|', '/');
+        String from = a + " Ferry Pier", to = b + " Ferry Pier";
+        int[] pa = ferryPier(f, true), pb = ferryPier(f, false), d = ferryDepot(f);
+        offer(dimension, from, pa[0], pa[1], pa[2], pa[3], false, "BOAT");
+        offer(dimension, to, pb[0], pb[1], pb[2], pb[3], false, "BOAT");
+        offer(dimension, a + " Ferry Depot", d[0], d[1], d[2], d[3], true, "BOAT");
+        long depotId = asDepot(idOf(dimension, d[0], d[1], d[2], d[3]));
+        offerRails(dimension, MtrRails.ferryRails(f, sea));
+        FerryJob job = new FerryJob(dimension, f, sea, depotId, a, b);
+        if (offered == null || !offered.contains(job.key()))
+            FERRY_JOBS.putIfAbsent(f.id(), job);
+        CityWorldMod.LOGGER.info("CityWorld: ferry {} to {} offered to MTR", from, to);
+    }
+
     // --- the metro -------------------------------------------------------------------------------------
 
     /**
@@ -515,6 +574,8 @@ public final class MtrStations {
         METRO_JOBS.clear();
         CABLE_JOBS.clear();
         cablePlanned.clear();
+        FERRY_JOBS.clear();
+        ferryPlanned.clear();
         metroPlanned.clear();
         RETRIES.clear();
         planned.clear();
@@ -586,7 +647,7 @@ public final class MtrStations {
         if (ticks % 200 == 140)
             MtrPids.link(server);
         boolean routesDue = ticks % 600 == 320 && (!ROUTE_JOBS.isEmpty() || !railsSince.isEmpty() || !NUMBER_JOBS.isEmpty()
-                || !METRO_JOBS.isEmpty() || !CABLE_JOBS.isEmpty());
+                || !METRO_JOBS.isEmpty() || !CABLE_JOBS.isEmpty() || !FERRY_JOBS.isEmpty());
         if (QUEUE.isEmpty() && RAILS.isEmpty() && !routesDue)
             return;
         try {
@@ -761,6 +822,11 @@ public final class MtrStations {
         for (CableJob job : CABLE_JOBS.values())
             if (offered.contains(job.key()))
                 CABLE_JOBS.remove(job.car().id());
+            else
+                byDimension.computeIfAbsent(job.dimension(), k -> new ArrayList<>());
+        for (FerryJob job : FERRY_JOBS.values())
+            if (offered.contains(job.key()))
+                FERRY_JOBS.remove(job.ferry().id());
             else
                 byDimension.computeIfAbsent(job.dimension(), k -> new ArrayList<>());
         for (var entry : byDimension.entrySet()) {
@@ -1069,6 +1135,65 @@ public final class MtrStations {
                         }
                     cableSent.add(job);
                 }
+                // the ferries: one boat out from the first city's pier, across and back
+                List<FerryJob> ferrySent = new ArrayList<>();
+                for (FerryJob job : FERRY_JOBS.values()) {
+                    if (job.dimension() != dimension)
+                        continue;
+                    JsonObject dep = byId(depots, job.depotId());
+                    List<JsonObject> yard = inBox(sidings, ferryDepot(job.ferry()));
+                    JsonObject out = null, back = null;
+                    for (MtrRails.Rail r : MtrRails.ferryRails(job.ferry(), job.sea()))
+                        if (r.platform()) {
+                            JsonObject p = platformAt(platforms, new double[] { (r.a().x() + r.b().x()) / 2.0 + 0.5,
+                                    (r.a().z() + r.b().z()) / 2.0 + 0.5 });
+                            if (out == null)
+                                out = p;
+                            else
+                                back = p;
+                        }
+                    if (dep == null || yard.isEmpty() || out == null || back == null)
+                        continue; // not all in MTR yet
+                    if (dep.has("routeIds") && dep.getAsJsonArray("routeIds").size() > 0) {
+                        offered.add(job.key()); // a player's own: left alone
+                        FERRY_JOBS.remove(job.ferry().id());
+                        continue;
+                    }
+                    long routeId = routeId(job.depotId(), 1);
+                    routes.add(routeJson(routeId, "Ferry: " + job.from() + " - " + job.to(), FERRY_COLOUR, "NORMAL",
+                            List.of(out, back, out), "BOAT"));
+                    JsonArray ids = new JsonArray();
+                    ids.add(routeId);
+                    dep.add("routeIds", ids);
+                    JsonArray frequencies = new JsonArray();
+                    for (int h = 0; h < 24; h++)
+                        frequencies.add(FERRY_FREQUENCY);
+                    dep.add("frequencies", frequencies);
+                    dep.addProperty("useRealTime", false);
+                    dep.addProperty("color", FERRY_COLOUR);
+                    depotOut.add(dep);
+                    for (JsonObject siding : yard) {
+                        JsonArray cars = new JsonArray();
+                        JsonObject boat = new JsonObject();
+                        boat.addProperty("vehicleId", FERRY_BOAT);
+                        boat.addProperty("length", 5.0);
+                        boat.addProperty("width", 2.0);
+                        boat.addProperty("bogie1Position", -1.0);
+                        boat.addProperty("bogie2Position", 1.0);
+                        boat.addProperty("couplingPadding1", 0.0);
+                        boat.addProperty("couplingPadding2", 0.0);
+                        cars.add(boat);
+                        siding.add("vehicleCars", cars);
+                        siding.addProperty("maxVehicles", FERRY_BOATS);
+                        sidingOut.add(siding);
+                    }
+                    for (JsonObject p : new JsonObject[] { out, back })
+                        if (!p.has("name") || p.get("name").getAsString().isEmpty()) {
+                            p.addProperty("name", "1");
+                            platformOut.add(p);
+                        }
+                    ferrySent.add(job);
+                }
                 // CityWorld's own depots whose paths were not found (the line was not all there yet): try again
                 List<Long> retry = new ArrayList<>();
                 for (JsonObject depot : depots) {
@@ -1082,7 +1207,7 @@ public final class MtrStations {
                         railsSince.add(dimension); // and look again next time, in case this one fails too
                     }
                 }
-                if (sent.isEmpty() && platformOut.isEmpty() && metroSent.isEmpty() && cableSent.isEmpty()) {
+                if (sent.isEmpty() && platformOut.isEmpty() && metroSent.isEmpty() && cableSent.isEmpty() && ferrySent.isEmpty()) {
                     inFlight.remove(dimension);
                     saveOffered();
                     if (!retry.isEmpty())
@@ -1121,10 +1246,16 @@ public final class MtrStations {
                         retry.add(job.depotId());
                         names.append(names.length() == 0 ? "" : ", ").append(job.base());
                     }
+                    for (FerryJob job : ferrySent) {
+                        offered.add(job.key());
+                        FERRY_JOBS.remove(job.ferry().id());
+                        retry.add(job.depotId());
+                        names.append(names.length() == 0 ? "" : ", ").append(job.from()).append(" Ferry");
+                    }
                     saveOffered();
                     if (numbered > 0)
                         CityWorldMod.LOGGER.info("CityWorld: {} MTR platform(s) numbered in {}", numbered, dimension.location());
-                    if (!sent.isEmpty() || !metroSent.isEmpty() || !cableSent.isEmpty())
+                    if (!sent.isEmpty() || !metroSent.isEmpty() || !cableSent.isEmpty() || !ferrySent.isEmpty())
                         CityWorldMod.LOGGER.info("CityWorld: MTR services from {} depot(s) in {}: {}", sent.size(),
                                 dimension.location(), names);
                     if (!retry.isEmpty())

@@ -786,6 +786,10 @@ public class CityWorldChunkGenerator extends ChunkGenerator {
                     cableCars = railways != null && (madeWith() >= MADE_WITH_METRO || Boolean.getBoolean("cityworld.cablecars.on"))
                             && !Boolean.getBoolean("cityworld.cablecars.off")
                             ? new CableCars(citySites, highways, railways) : null;
+                    // a ferry between two cities facing each other across open water: as the cable cars
+                    ferries = railways != null && (madeWith() >= MADE_WITH_METRO || Boolean.getBoolean("cityworld.ferries.on"))
+                            && !Boolean.getBoolean("cityworld.ferries.off")
+                            ? new Ferries(citySites, highways, railways) : null;
                     vanillaOverworld = local = built;
                 }
             }
@@ -817,6 +821,32 @@ public class CityWorldChunkGenerator extends ChunkGenerator {
         } catch (RuntimeException e) {
             me.daddychurchill.CityWorld.CityWorldMod.LOGGER.warn("CityWorld: cable car FAILED at {}", pos, e);
         }
+    }
+
+    /** The ferries between a vanilla-terrain world's waterside cities, with its railways; else null. */
+    private volatile Ferries ferries;
+
+    /** A ferry pier's part of an unbuilt chunk of a vanilla-terrain world, after vanilla's decoration; offered to MTR. */
+    private void drawFerries(CityWorldGenerator context, WorldGenLevel level, ChunkAccess chunk) {
+        if (ferries == null)
+            return;
+        ChunkPos pos = chunk.getPos();
+        try {
+            int sea = citySites.seaLevel();
+            for (Ferries.Ferry f : ferries.touching(pos.getMinBlockX(), pos.getMinBlockZ(), pos.getMaxBlockX(), pos.getMaxBlockZ())) {
+                FerryDrawing.draw(f, level, chunk, sea, me.daddychurchill.CityWorld.Support.PlaceNames.ofCity(context, f.a()),
+                        me.daddychurchill.CityWorld.Support.PlaceNames.ofCity(context, f.b()));
+                me.daddychurchill.CityWorld.integration.mtr.MtrStations.offerFerry(level, context, f, sea);
+            }
+        } catch (RuntimeException e) {
+            me.daddychurchill.CityWorld.CityWorldMod.LOGGER.warn("CityWorld: ferry FAILED at {}", pos, e);
+        }
+    }
+
+    /** The ferries of a vanilla-terrain world (null in any other), for drawing, MTR and the probe. */
+    public Ferries ferries() {
+        vanillaOverworld();
+        return ferries;
     }
 
     /** The cable cars of a vanilla-terrain world (null in any other), for drawing, MTR and the probe. */
@@ -4845,6 +4875,7 @@ public class CityWorldChunkGenerator extends ChunkGenerator {
                     }
                 }
                 drawCableCars(context, level, chunk);
+                drawFerries(context, level, chunk);
                 return;
             }
             WorldGenLevel raised = ShiftedRegion.of(level, citySites.shift(site));

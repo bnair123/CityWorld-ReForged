@@ -1545,6 +1545,40 @@ public final class ChunkProbe {
                 CityWorldMod.LOGGER.warn("SURVEY cablecars: {} of {} cities, {} ms", cars, cities, (System.nanoTime() - t0) / 1_000_000);
                 return;
             }
+            if (spec.startsWith("survey:ferries")) {
+                // -Dcityworld.probe=survey:ferries (-Dcityworld.probe.cells=N): which neighbouring cities get a ferry
+                var gen = (me.daddychurchill.CityWorld.worldgen.CityWorldChunkGenerator) level.getChunkSource().getGenerator();
+                var fe = gen.ferries();
+                var sites = gen.citySites();
+                if (fe == null || sites == null) {
+                    CityWorldMod.LOGGER.warn("SURVEY ferries: none in this world");
+                    return;
+                }
+                int cells = Integer.getInteger("cityworld.probe.cells", 4), cell = sites.cell(), pairs = 0, found = 0;
+                java.util.Map<String, Integer> why = new java.util.TreeMap<>();
+                long t0 = System.nanoTime();
+                for (int kz = -cells; kz <= cells; kz++)
+                    for (int kx = -cells; kx <= cells; kx++) {
+                        var site = sites.siteAt(kx * cell + cell / 2, kz * cell + cell / 2);
+                        if (site == null)
+                            continue;
+                        for (int dir = 0; dir < 2; dir++) {
+                            var v = fe.verdict(site, dir);
+                            pairs++;
+                            if (v.ferry() != null) {
+                                found++;
+                                var f = v.ferry();
+                                CityWorldMod.LOGGER.warn("FERRY {},{} -> {},{}: piers {} and {} long, {} of water /tp {} {} {}",
+                                        site.centreX(), site.centreZ(), f.b().centreX(), f.b().centreZ(), f.tipA() - f.shoreA(),
+                                        f.shoreB() - f.tipB(), f.crossing(), f.x(f.shoreA(), 0), sites.seaLevel() + 2, f.z(f.shoreA(), 0));
+                            } else
+                                why.merge(v.refusal().replaceAll(" \\(.*| at -?\\d.*", ""), 1, Integer::sum);
+                        }
+                    }
+                CityWorldMod.LOGGER.warn("SURVEY ferries: {} of {} pairs, {} ms; refusals {}", found, pairs,
+                        (System.nanoTime() - t0) / 1_000_000, why);
+                return;
+            }
             if (spec.startsWith("survey:sites")) {
                 surveySites(level);
                 return;
