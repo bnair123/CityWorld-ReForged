@@ -583,6 +583,9 @@ public final class MtrStations {
         railsSince.clear();
         inFlight.clear();
         MtrPids.clear();
+        regenerated.clear();
+        depotsFailing = false;
+        railsSent = 0;
         offered = null;
         offeredFile = null;
     }
@@ -629,6 +632,27 @@ public final class MtrStations {
                             spot.z() + NEAR))
                         if (!stale() && railsQueued.add(rail.id()))
                             RAILS.add(new RailOffer(spot.level().dimension(), rail));
+                }
+                // the metro lines round the player: their track again, so a line drawn before 7.4's round 23 gets the
+                // signal blocks at its terminals (only rails MTR lacks are sent)
+                for (Spot spot : spots) {
+                    var context = spot.gen().getContext(spot.level());
+                    var sites = spot.gen().citySites();
+                    if (sites == null || !context.metro)
+                        continue;
+                    java.util.Set<me.daddychurchill.CityWorld.worldgen.CitySites.Site> near = new java.util.HashSet<>();
+                    for (int x = spot.x() - NEAR; x <= spot.x() + NEAR; x += 64)
+                        for (int z = spot.z() - NEAR; z <= spot.z() + NEAR; z += 64) {
+                            var site = sites.influencing(x >> 4, z >> 4);
+                            if (site != null)
+                                near.add(site);
+                        }
+                    for (var site : near) {
+                        var lines = me.daddychurchill.CityWorld.Support.Metro.linesOf(context, site);
+                        for (var line : new me.daddychurchill.CityWorld.Support.Metro.Line[] { lines.ew(), lines.ns() })
+                            if (line != null && line.loops())
+                                offerRails(spot.level().dimension(), line.rails(line.floor(context) + 1 + sites.shift(site)));
+                    }
                 }
             } catch (Throwable t) {
                 CityWorldMod.LOGGER.warn("CityWorld: finding stations for MTR failed: {}", t.toString());
@@ -726,8 +750,9 @@ public final class MtrStations {
         for (var player : server.getPlayerList().getPlayers())
             dims.add(player.serverLevel().dimension());
         for (ResourceKey<Level> dim : dims) {
-            // again every five minutes, or at once (every 30 s) while a line map waits for its station's routes
-            if (MtrPids.PLATFORMS.containsKey(dim) && ticks % 6000 != 440 && !MtrPids.waiting)
+            // again every five minutes, or every 30 s while a line map waits for its station's routes or one of
+            // CityWorld's depots has no path yet
+            if (MtrPids.PLATFORMS.containsKey(dim) && ticks % 6000 != 440 && !MtrPids.waiting && !depotsFailing)
                 continue;
             Long since = inFlight.get(dim);
             if (since != null && ticks - since < TIMEOUT_TICKS)
@@ -736,15 +761,73 @@ public final class MtrStations {
             if (level == null)
                 continue;
             MtrPids.waiting = false;
+            depotsFailing = false;
             api.send(api.listData, server, level, api.newListRequest(), listed -> {
                 try {
                     JsonObject have = JsonParser.parseString(api.json(listed)).getAsJsonObject();
                     MtrPids.remember(dim, objects(have, "platforms"), objects(have, "routes"));
+                    regenerateFailed(server, level, objects(have, "depots"));
                 } catch (Throwable t) {
                     CityWorldMod.LOGGER.warn("CityWorld: listing MTR platforms failed: {}", t.toString());
                 }
             });
         }
+    }
+
+    /** One of CityWorld's depots has routes but no path: list again (and ask again) every 30 s. */
+    private static volatile boolean depotsFailing;
+    /** Per depot asked again: how many times this session, and {@link #railsSent} when last asked. */
+    private static final Map<Long, long[]> regenerated = new HashMap<>();
+    /** How often a depot whose path MTR could not find may be asked again (ticks), and how many times a session. */
+    private static final int REGENERATE_TICKS = 6000, REGENERATE_TIMES = 3;
+    /** Rails sent to MTR this session: a depot is only asked again once more track has gone. */
+    private static long railsSent;
+
+    /**
+     * MTR works out a depot's path once, when asked; asked while the line was still being drawn (its far end not yet
+     * generated, a Chunky run say), it fails with PATH_NOT_FOUND and its trains never leave the yard. CityWorld's
+     * depots with routes whose last attempt did not succeed are asked again, but only once more track has reached MTR
+     * since the last ask, at most every five minutes and three times a session: MTR searches on the server thread, and
+     * while it searches a long line's path (minutes, for one 13 000 blocks long) no train in the world moves.
+     */
+    private static void regenerateFailed(MinecraftServer server, ServerLevel level, List<JsonObject> depots) {
+        if (offered == null)
+            return;
+        List<Long> again = new ArrayList<>();
+        for (JsonObject d : depots) {
+            if (!d.has("id") || !d.has("lastGeneratedStatus"))
+                continue;
+            String status = d.get("lastGeneratedStatus").getAsString();
+            if ("SUCCESSFUL".equals(status) || "GENERATING".equals(status) || "NONE".equals(status))
+                continue;
+            if (!d.has("routeIds") || d.getAsJsonArray("routeIds").isEmpty())
+                continue;
+            long id = d.get("id").getAsLong();
+            if (!ourDepot(id))
+                continue;
+            long[] last = regenerated.get(id); // {times, ticks, railsSent}
+            if (last != null && (last[0] >= REGENERATE_TIMES || ticks - last[1] < REGENERATE_TICKS || railsSent == last[2]))
+                continue;
+            depotsFailing = true;
+            regenerated.put(id, new long[] { last == null ? 1 : last[0] + 1, ticks, railsSent });
+            again.add(id);
+        }
+        if (!again.isEmpty()) {
+            CityWorldMod.LOGGER.info("CityWorld: asking MTR again for the paths of {} depot(s) it could not route",
+                    again.size());
+            generate(server, level, again);
+        }
+    }
+
+    /** Whether a depot id is one CityWorld offered, or a share of one (see {@link #splitDepot}). */
+    private static boolean ourDepot(long id) {
+        if (offered.contains(id))
+            return true;
+        for (long o : offered)
+            for (int share = 1; share < 8; share++)
+                if (splitDepot(o, share) == id)
+                    return true;
+        return false;
     }
 
     private static List<Offer> dedupe(List<Offer> offers) {
@@ -835,6 +918,7 @@ public final class MtrStations {
             saveOffered();
             railsSince.add(dimension);
             CityWorldMod.LOGGER.info("CityWorld: {} MTR rail(s) in {}", rails.size(), dimension.location());
+            railsSent += rails.size();
         });
     }
 

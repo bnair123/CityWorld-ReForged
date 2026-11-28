@@ -92,7 +92,7 @@ public final class MtrRails {
         }
 
         /** This rail in signal block {@code colour}. */
-        Rail signalled(int colour) {
+        public Rail signalled(int colour) {
             return new Rail(a, dirA, b, dirB, platform, siding, speed, back, turnBack, cable, colour);
         }
 

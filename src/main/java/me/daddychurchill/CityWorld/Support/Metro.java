@@ -227,17 +227,29 @@ public final class Metro {
                     boolean terminal = platform && (b0 == platformStart(stations.get(0)) && (!loop || c == HIGH_TRACK)
                             || b1 == positiveTerminal().endBlock() && (!loop || c == LOW_TRACK));
                     out.add(new me.daddychurchill.CityWorld.integration.mtr.MtrRails.Rail(a, dir, b, dir, platform, siding, speed, speed,
-                            terminal || siding));
+                            terminal || siding).signalled(loop && terminalBlock(b0, b1, c) ? colour() : 0));
                 }
             if (loop) {
                 // the crossovers, one way each: low to high before the negative terminal, high to low before the positive
                 int[] n = crossNeg(), p = crossPos();
                 out.add(new me.daddychurchill.CityWorld.integration.mtr.MtrRails.Rail(node(n[1], LOW_TRACK, y, dir), back, node(n[0], HIGH_TRACK, y, dir), back, false, false,
-                        CROSSOVER_SPEED, 0, false));
+                        CROSSOVER_SPEED, 0, false).signalled(colour()));
                 out.add(new me.daddychurchill.CityWorld.integration.mtr.MtrRails.Rail(node(p[0], HIGH_TRACK, y, dir), dir, node(p[1], LOW_TRACK, y, dir), dir, false, false,
-                        CROSSOVER_SPEED, 0, false));
+                        CROSSOVER_SPEED, 0, false).signalled(colour()));
             }
             return out;
+        }
+
+        /**
+         * Whether a loop's rail is in one of its two terminal signal blocks (MTR: one train in a block at a time). At
+         * the negative end the crossover and the high track from it to the terminal: a train reverses there and leaves
+         * on the track the next one crosses onto, so two met nose to nose and neither could move. At the positive end
+         * the crossover and the low track from it through the terminal to the end of the siding: a train leaving the
+         * siding goes out through the platform the next one crosses into. The next train waits before the crossover.
+         */
+        private boolean terminalBlock(int b0, int b1, int c) {
+            int[] n = crossNeg(), p = crossPos();
+            return c == HIGH_TRACK && b1 <= n[0] || c == LOW_TRACK && b0 >= p[1];
         }
 
         private me.daddychurchill.CityWorld.integration.mtr.MtrRails.Node node(int b, int c, int y, int dir) {
