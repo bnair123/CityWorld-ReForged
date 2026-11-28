@@ -696,6 +696,24 @@ the Customize screen, default 0.5 (today's, hashes unchanged), "Never" keeps eve
 - *Not a bug:* a singleplayer game on its pause menu stops the server, so trains, boards and the web map freeze.
 - Self-test PASS 232, hashes unchanged.
 
+**Round 22 (2026-11-28, mc1.21.1 `cbf72ca0`, Arcadia `cityworld-7.4-dev-round22e`): ICNG by default, better boards.**
+- *ICNG never showed:* the resource pack supplies MTR's models; which trains CityWorld sends is the world's own
+  `railways.trains` setting, fixed when the world is made, and `arcadia-icng.json` was only applied if picked under
+  Customize. The Presets page now has "New CityWorld worlds start from" (`config/cityworld/default-preset.txt`): the
+  preset is loaded whenever the World Type becomes CityWorld. Arcadia's is set to the ICNG preset; a world made with
+  it (R22Test) stores the ICNG consists. Existing worlds keep the trains they were made with.
+- *Boards:* MTR's `pids_2` (next three trains, same footprint and pole) replaces `pids_1` (one train over the notice
+  carousel); old stations are upgraded in place by `MtrPids.repair` when visited. MTR's board draws no platform
+  numbers (only its arrival projectors do).
+- *Line maps blank:* each service's route names one platform per station, so a big station has platforms no route
+  leaves from (Millminster: only platform 3), and MTR draws nothing for those. Line maps there now take the nearest
+  served platform of their station (Millminster's read "3 to Newridge/Pineport" with both lines); a board there keeps
+  its platform and says "No trains from this platform / Trains: platform 3" in MTR's message rows. The platform list
+  carries the routes (`MtrPids.SERVED`) and is re-fetched every 30 s while a station waits for routes.
+- *Not ours:* after a 3500-block Chunky run, Save and Quit sat at "waiting for 108542 chunks to unload" with no
+  progress (C2ME in the pack; CityWorld takes no chunk tickets in play); the test world's game was killed.
+- Self-test PASS 232.
+
 **Known, left for later** (each is a planning change or rare):
 - A railway candidate can reach past the `touching` pad box, which would leave gaps in its trackbed.
 - A planning failure in `line()`/`planned()` is re-planned by every chunk.
