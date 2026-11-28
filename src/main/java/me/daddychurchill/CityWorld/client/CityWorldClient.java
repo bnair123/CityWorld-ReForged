@@ -39,7 +39,7 @@ public final class CityWorldClient {
     private CityWorldClient() {}
 
     /** The world preset key whose Customize button opens {@link CityWorldCustomizeScreen}. */
-    private static final ResourceKey<WorldPreset> CITY = ResourceKey.create(Registries.WORLD_PRESET,
+    static final ResourceKey<WorldPreset> CITY = ResourceKey.create(Registries.WORLD_PRESET,
             ResourceLocation.fromNamespaceAndPath(CityWorldMod.MODID, "city"));
 
     public static void init(IEventBus modEventBus, net.neoforged.fml.ModContainer container) {
@@ -50,6 +50,8 @@ public final class CityWorldClient {
         // Vanilla calls every CityWorld world "experimental" (it has more than the three vanilla dimensions);
         // skip that confirm when CityWorld is the only reason. See ExperimentalWarningSkip.
         ExperimentalWarningSkip.register();
+        // The player's default preset (Presets page): applied when the World Type becomes CityWorld.
+        DefaultPreset.register();
         modEventBus.addListener(CityWorldClient::onRegisterPresetEditors);
         net.neoforged.neoforge.common.NeoForge.EVENT_BUS.addListener(CityWorldClient::onDebugText);
         // Hover text over a map mod's fullscreen map. Inert unless a map mod tells it where the
@@ -182,7 +184,7 @@ public final class CityWorldClient {
     }
 
     /** Rewrites the overworld to a CityWorld generator carrying the chosen style + edited settings. */
-    private static WorldCreationContext.DimensionsUpdater configurator(CityWorldCustomizeScreen.Result result) {
+    static WorldCreationContext.DimensionsUpdater configurator(CityWorldCustomizeScreen.Result result) {
         return (registries, dimensions) -> me.daddychurchill.CityWorld.worldgen.CityWorldRealms.withEnd(registries,
                 me.daddychurchill.CityWorld.worldgen.CityWorldRealms.withNether(registries,
                         dimensions.replaceOverworldGenerator(registries, buildGenerator(registries, result)),

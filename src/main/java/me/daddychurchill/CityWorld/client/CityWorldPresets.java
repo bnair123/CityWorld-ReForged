@@ -43,6 +43,49 @@ public final class CityWorldPresets {
         return Minecraft.getInstance().gameDirectory.toPath().resolve("config").resolve("cityworld").resolve("presets");
     }
 
+    /** Where the default preset's file name is kept: one line, or no file for none. */
+    private static Path defaultFile() {
+        return folder().getParent().resolve("default-preset.txt");
+    }
+
+    /** The preset every new CityWorld world starts from, if one is chosen and still reads. */
+    public static Optional<Preset> defaultPreset() {
+        Optional<String> chosen = defaultName();
+        if (chosen.isEmpty())
+            return Optional.empty();
+        Path file = folder().resolve(chosen.get());
+        if (!Files.isRegularFile(file)) {
+            CityWorldMod.LOGGER.warn("CityWorld presets: the default preset {} is missing; none applied", file);
+            return Optional.empty();
+        }
+        return read(file);
+    }
+
+    /** The default preset's file name (as {@code default-preset.txt} holds it), if any. */
+    public static Optional<String> defaultName() {
+        try {
+            Path f = defaultFile();
+            if (!Files.isRegularFile(f))
+                return Optional.empty();
+            String name = Files.readString(f, StandardCharsets.UTF_8).trim();
+            return name.isEmpty() ? Optional.empty() : Optional.of(name);
+        } catch (IOException e) {
+            CityWorldMod.LOGGER.warn("CityWorld presets: could not read {}: {}", defaultFile(), e.toString());
+            return Optional.empty();
+        }
+    }
+
+    /** Makes this preset the default, or (null) none. */
+    public static void setDefault(Preset preset) throws IOException {
+        if (preset == null) {
+            Files.deleteIfExists(defaultFile());
+            return;
+        }
+        Files.createDirectories(folder());
+        Files.writeString(defaultFile(), preset.file().getFileName().toString() + System.lineSeparator(),
+                StandardCharsets.UTF_8);
+    }
+
     /** Every preset that reads, by name. */
     public static List<Preset> list() {
         List<Preset> presets = new ArrayList<>();

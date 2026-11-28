@@ -726,7 +726,8 @@ public final class MtrStations {
         for (var player : server.getPlayerList().getPlayers())
             dims.add(player.serverLevel().dimension());
         for (ResourceKey<Level> dim : dims) {
-            if (MtrPids.PLATFORMS.containsKey(dim) && ticks % 6000 != 440)
+            // again every five minutes, or at once (every 30 s) while a line map waits for its station's routes
+            if (MtrPids.PLATFORMS.containsKey(dim) && ticks % 6000 != 440 && !MtrPids.waiting)
                 continue;
             Long since = inFlight.get(dim);
             if (since != null && ticks - since < TIMEOUT_TICKS)
@@ -734,10 +735,11 @@ public final class MtrStations {
             ServerLevel level = server.getLevel(dim);
             if (level == null)
                 continue;
+            MtrPids.waiting = false;
             api.send(api.listData, server, level, api.newListRequest(), listed -> {
                 try {
                     JsonObject have = JsonParser.parseString(api.json(listed)).getAsJsonObject();
-                    MtrPids.remember(dim, objects(have, "platforms"));
+                    MtrPids.remember(dim, objects(have, "platforms"), objects(have, "routes"));
                 } catch (Throwable t) {
                     CityWorldMod.LOGGER.warn("CityWorld: listing MTR platforms failed: {}", t.toString());
                 }
@@ -907,7 +909,7 @@ public final class MtrStations {
                 JsonObject have = JsonParser.parseString(api.json(listed)).getAsJsonObject();
                 List<JsonObject> platforms = objects(have, "platforms"), sidings = objects(have, "sidings"),
                         depots = objects(have, "depots");
-                MtrPids.remember(dimension, platforms);
+                MtrPids.remember(dimension, platforms, objects(have, "routes"));
                 JsonArray routes = new JsonArray(), depotOut = new JsonArray(), sidingOut = new JsonArray(),
                         platformOut = new JsonArray();
                 List<RouteJob> done = new ArrayList<>(), sent = new ArrayList<>();

@@ -67,9 +67,13 @@ public final class MtrBlocks {
         return state("rubbish_bin_1", "facing", facing.getSerializedName());
     }
 
-    /** One of a back-to-back pair of departure boards (see the class note); null without MTR. */
+    /**
+     * One of a back-to-back pair of departure boards (see the class note); null without MTR. MTR's {@code pids_2}:
+     * the next three trains on a dark screen, where {@code pids_1} showed one over a carousel of notices; same
+     * footprint and pole.
+     */
     public static BlockState pids(Direction facing) {
-        return state("pids_1", "facing", facing.getSerializedName());
+        return state("pids_2", "facing", facing.getSerializedName());
     }
 
     /** The pole under a departure board; null without MTR. */

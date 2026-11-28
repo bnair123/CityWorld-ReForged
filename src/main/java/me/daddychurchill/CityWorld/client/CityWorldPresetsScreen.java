@@ -85,6 +85,37 @@ public class CityWorldPresetsScreen extends OptionsSubScreen {
                     })).width(WIDTH).build();
             this.list.addSmall(load, delete);
         }
+
+        if (!presets.isEmpty()) {
+            header("New CityWorld worlds start from");
+            java.util.List<java.util.Optional<CityWorldPresets.Preset>> choices = new java.util.ArrayList<>();
+            choices.add(java.util.Optional.empty());
+            java.util.Optional<CityWorldPresets.Preset> chosen = java.util.Optional.empty();
+            java.util.Optional<String> named = CityWorldPresets.defaultName();
+            for (CityWorldPresets.Preset preset : presets) {
+                java.util.Optional<CityWorldPresets.Preset> choice = java.util.Optional.of(preset);
+                choices.add(choice);
+                if (named.isPresent() && preset.file().getFileName().toString().equals(named.get()))
+                    chosen = choice;
+            }
+            net.minecraft.client.gui.components.CycleButton<java.util.Optional<CityWorldPresets.Preset>> start =
+                    net.minecraft.client.gui.components.CycleButton.<java.util.Optional<CityWorldPresets.Preset>>builder(
+                            p -> Component.literal(p.map(CityWorldPresets.Preset::name).orElse("CityWorld's own settings")))
+                            .withValues(choices)
+                            .withInitialValue(chosen)
+                            .withTooltip(p -> Tooltip.create(Component.literal(p.isPresent()
+                                    ? "Picking the CityWorld world type loads this preset, as if you loaded it here."
+                                    : "Picking the CityWorld world type keeps its own settings.")))
+                            .create(0, 0, WIDTH * 2 + 10, HEIGHT, Component.literal("Default"), (button, value) -> {
+                                try {
+                                    CityWorldPresets.setDefault(value.orElse(null));
+                                } catch (IOException e) {
+                                    CityWorldMod.LOGGER.warn("CityWorld presets: could not set the default: {}",
+                                            e.toString());
+                                }
+                            });
+            this.list.addSmall(start, null);
+        }
     }
 
     /** A section header: 1.21.1's OptionsList has no addHeader, so a centred label takes a row. */
