@@ -714,6 +714,23 @@ the Customize screen, default 0.5 (today's, hashes unchanged), "Never" keeps eve
   progress (C2ME in the pack; CityWorld takes no chunk tickets in play); the test world's game was killed.
 - Self-test PASS 232.
 
+**Round 23 (2026-11-28, mc1.21.1 `1fcce1ce`, Arcadia `cityworld-7.4-dev-round23b`): trains frozen, metros clogged.**
+- *Measured in R22Test after a long Chunky run:* MTR builds a depot's path (`SidingPathFinder`) on the server
+  thread, and every train in the world stands still while it runs: about 4 minutes for the 13,000-block railway
+  lines. Afterwards the metro trains are ~8 minutes ahead of their timetable and hold at stations until it catches up,
+  which looks like clogging. This happens once per new depot.
+- *Depots that never route:* Lakeview Depot, Depot 2 and Depot 3 near (−2940, 650) report PATH_NOT_FOUND (routes
+  Highbury–Copperview and Redbury–Sandmouth), although an undirected search over the rails finds them connected; the
+  cause is probably the direction of travel or a reversal. Still open. CityWorld now asks MTR again for a failed depot
+  of its own at most 3 times, 5 minutes apart, and only after it has sent new rails. Round 23's first build retried
+  without limit, so the network froze every 5 minutes.
+- *Metro terminals:* the terminal tracks and both crossovers are now signalled in the line's colour (MTR signal
+  blocks), so two trains can no longer meet nose to nose: at the negative end's high track, or at the positive end's
+  low platform and siding.
+- *Chunky-generated lines:* the metro rails of every city within 768 blocks of a player are offered again, so lines
+  generated far from the player still get their rails and signals.
+- Self-test PASS 232.
+
 **Known, left for later** (each is a planning change or rare):
 - A railway candidate can reach past the `touching` pad box, which would leave gaps in its trackbed.
 - A planning failure in `line()`/`planned()` is re-planned by every chunk.
