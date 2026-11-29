@@ -755,6 +755,27 @@ the Customize screen, default 0.5 (today's, hashes unchanged), "Never" keeps eve
   23f ran all 40 metro routes and all 6 railway services for 37 minutes after its last clear with none standing.
   Self-test PASS 232; jar scan 0.
 
+**Round 23g (2026-11-29, mc1.21.1 `795d7667`, Arcadia `cityworld-7.4-dev-round23g`): a fresh world, every depot finds its path.**
+- *Fresh-world test of 23f:* a new ICNG world (R23Fresh, seed 8958480967049174761, Chunky radius 5000) made 20 metro
+  depots with their sidings capped at creation (3 or 11 trains) and ran all 40 metro routes for an hour with none
+  standing; the watchdog never fired. One railway depot failed: Cedarshire Depot 3 (Cedarshire - Deerham),
+  PATH_NOT_FOUND with every siding failed.
+- *Depot behind the first stop:* the yard is on the Mapleville line west of Cedarshire, the service leaves Cedarshire
+  eastward, and its first platform was the turn-back one (3), which trains only enter from the east. Out of the yard a
+  train comes in heading east and reaches platforms 4-6 only. `stopPlatforms` now starts such a service (its depot on
+  a line from its first station that leaves by the other end, `depotBehind`) from the innermost platform on the side
+  it leaves by.
+- *Depot past a turn back:* R22Test's Lakeview depots (Highbury - Copperview, Redbury - Sandmouth) sat on lines past
+  the services' turn back at Mossbury; MTR finds a siding's way to the first platform without reversing, so it never
+  could. `homeDepot` now only looks at lines and stations up to a service's first turn back (and a depot at a later
+  station only on a line the train leaves by toward the first stop); a service with none gets no depot rather than a
+  path search that freezes every train.
+- *Measured:* R23Fix (same seed, 23g) has 24 depots, all SUCCESSFUL; Cedarshire's yard now also runs Intercity
+  Mapleville - Southby; all 8 railway routes have trains. Self-test PASS 232; jar scan 0 (positive control 2).
+- *Not fixed:* worlds whose services were already sent keep them (BrandNewDay's Lakewell Depot 2, Meadport - Millwell,
+  fails the same way; City has no failing depot). The Mapleville railway corridor runs 2-10 minutes late with trains
+  standing a minute or two at signals (congestion, not a jam).
+
 **Known, left for later** (each is a planning change or rare):
 - A railway candidate can reach past the `touching` pad box, which would leave gaps in its trackbed.
 - A planning failure in `line()`/`planned()` is re-planned by every chunk.
