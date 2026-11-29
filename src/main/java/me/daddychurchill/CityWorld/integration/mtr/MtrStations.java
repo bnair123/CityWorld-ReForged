@@ -431,20 +431,40 @@ public final class MtrStations {
     /**
      * The depot a service runs from: the depot of the first of its lines (in call order) that has one; else, at the
      * first of its stops that has one, a depot on another line from there (its lines in key order); null if none.
+     * Only as far as the service's first turn back: MTR finds a train's way from its siding to the first platform
+     * (and back) without reversing on the way, so a depot past a turn back never gets a path (and searching for one
+     * stops every train in the world for minutes). For the same reason a depot on another line at a later stop must
+     * be on a line the train can leave by toward the first stop (the stop's {@code in} end, from the far side).
      */
     public static me.daddychurchill.CityWorld.worldgen.Railways.Depot homeDepot(me.daddychurchill.CityWorld.worldgen.Railways railways, MtrServices.Service service) {
         var calls = service.calls();
-        for (int i = 0; i + 1 < calls.size(); i++) {
+        int reach = calls.size() - 1; // the last call a train from the depot reaches without reversing
+        for (int i = 1; i < calls.size() - 1; i++)
+            if (calls.get(i).turnsBack()) {
+                reach = i;
+                break;
+            }
+        for (int i = 0; i < reach; i++) {
             var l = railways.lineBetween(calls.get(i).hub().site(), calls.get(i + 1).hub().site());
             var d = l == null ? null : railways.depotOf(l);
             if (d != null)
                 return d;
         }
-        for (MtrServices.Call call : service.stops()) {
+        for (int i = 0; i <= reach; i++) {
+            MtrServices.Call call = calls.get(i);
+            if (!call.stops())
+                continue;
             var site = call.hub().site();
             List<me.daddychurchill.CityWorld.worldgen.CitySites.Site> partners = new ArrayList<>(railways.partnersOf(site));
             partners.sort(java.util.Comparator.comparingLong(me.daddychurchill.CityWorld.worldgen.Railways::key));
             for (var partner : partners) {
+                if (i > 0) {
+                    // into the station by this line's end and out by the far one, which must be the end toward the
+                    // first stop
+                    var at = call.hub().attach().get(me.daddychurchill.CityWorld.worldgen.Railways.key(partner));
+                    if (at == null || at.end() != -call.in())
+                        continue;
+                }
                 var l = railways.lineBetween(site, partner);
                 var d = l == null ? null : railways.depotOf(l);
                 if (d != null)
@@ -1208,7 +1228,7 @@ public final class MtrStations {
                     for (Run run : job.runs()) {
                         List<JsonObject> out = new ArrayList<>(), back = new ArrayList<>();
                         for (MtrServices.Call call : run.service().stops()) {
-                            JsonObject[] pair = stopPlatforms(platforms, call, run.service().id());
+                            JsonObject[] pair = stopPlatforms(platforms, call, run.service().id(), job.depot());
                             if (pair == null) {
                                 ready = false;
                                 break;
@@ -1525,14 +1545,17 @@ public final class MtrStations {
      * side (only those reach the other track: MtrRails' throat); one passing through takes any platform on its side,
      * chosen from the service's id, so the services at a big station spread over its platforms.
      */
-    private static JsonObject[] stopPlatforms(List<JsonObject> platforms, MtrServices.Call call, long service) {
+    private static JsonObject[] stopPlatforms(List<JsonObject> platforms, MtrServices.Call call, long service,
+            me.daddychurchill.CityWorld.worldgen.Railways.Depot depot) {
         var hub = call.hub();
         int s = hub.side();
         double outSide, backSide;
         boolean through = false;
-        if (call.in() == 0)
+        if (call.in() == 0) {
             outSide = backSide = -call.out() * s; // the first stop: where the train coming back arrives
-        else if (call.out() == 0 || call.turnsBack())
+            if (depotBehind(hub, call.out(), depot))
+                outSide = call.out() * s; // out of a yard behind the station: in on the side it leaves by
+        } else if (call.out() == 0 || call.turnsBack())
             outSide = backSide = -call.in() * s;
         else {
             outSide = call.out() * s;
@@ -1543,6 +1566,26 @@ public final class MtrStations {
         int rank = through ? (int) Math.floorMod(h ^ h >>> 29, 1L << 20) : 0;
         JsonObject out = pickPlatform(platforms, hub, outSide, rank), back = pickPlatform(platforms, hub, backSide, rank);
         return out == null || back == null ? null : new JsonObject[] { out, back };
+    }
+
+    /**
+     * Whether a train from this depot comes into the station heading the way a service starting here leaves it (end
+     * {@code out}): the depot is on a line from this station, and that line leaves by the other end. Its first platform is then on the
+     * side it leaves by, as through a station: the side where trains coming back arrive (see {@link #stopPlatforms})
+     * is only reached from the end it leaves by, so MTR finds no path from the yard to it.
+     */
+    static boolean depotBehind(me.daddychurchill.CityWorld.worldgen.Railways.Hub hub, int out,
+            me.daddychurchill.CityWorld.worldgen.Railways.Depot depot) {
+        if (depot == null || out == 0)
+            return false;
+        long here = me.daddychurchill.CityWorld.worldgen.Railways.key(hub.site());
+        var link = depot.line().link();
+        long a = me.daddychurchill.CityWorld.worldgen.Railways.key(link.a()),
+                b = me.daddychurchill.CityWorld.worldgen.Railways.key(link.b());
+        if (here != a && here != b)
+            return false; // the depot's line is elsewhere: the train comes the service's way back to its start
+        var at = hub.attach().get(here == a ? b : a);
+        return at != null && at.end() == -out;
     }
 
     private static double axis(JsonObject o, boolean x) {
