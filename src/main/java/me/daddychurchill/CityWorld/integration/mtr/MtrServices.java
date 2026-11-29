@@ -18,8 +18,10 @@ import me.daddychurchill.CityWorld.worldgen.Railways;
  * <p>
  * At each station the lines are paired: first across it (a line leaving one end with a line leaving the other,
  * straightest first), so a train runs on through; then the lines left over with each other, a train calling there and
- * turning back at its platform. Following the pairs from station to station makes long runs ("strokes"), each line on
- * exactly one. A stroke is cut evenly into {@link Kind#LOCAL} services of about {@link #LOCAL_LINES} lines, calling at
+ * turning back at its platform. (Ending a service there instead was measured in 7.4's round 24, 12 000 blocks round
+ * R23Fix's spawn: a third more Local services and no Intercity left at all, every one of which turns back somewhere.) Following the pairs from station to station makes long runs ("strokes"), each line on
+ * exactly one. A stroke is cut evenly (from round 24, {@code Railways.services2}, each cut moved to a big station or a junction next to it, if
+ * there is one: the same number of services, ending where passengers change) into {@link Kind#LOCAL} services of about {@link #LOCAL_LINES} lines, calling at
  * every station, and into {@link Kind#INTERCITY} services of up to {@link #INTERCITY_LINES} lines, calling only at their
  * ends, the big cities and where they turn back. Every rule reads the plan alone, so any thread planning any chunk, in
  * any order, gets the same services.
@@ -232,14 +234,26 @@ public final class MtrServices {
             return null;
         // cut evenly: k pieces, piece p over lines [round(p n / k), round((p + 1) n / k))
         int k = (int) Math.ceil(n / (double) (kind == Kind.LOCAL ? LOCAL_LINES : INTERCITY_LINES));
-        int from = 0, to = n;
-        for (int p = 0; p < k; p++) {
-            int s = (int) Math.round(p * (double) n / k), e = (int) Math.round((p + 1) * (double) n / k);
-            if (at >= s && at < e) {
-                from = s;
-                to = e;
+        int[] cut = new int[k + 1];
+        for (int p = 0; p <= k; p++)
+            cut[p] = (int) Math.round(p * (double) n / k);
+        if (rw.services2())
+            for (int p = 1; p < k; p++) {
+                // the cut, or the station before or after it, whichever is first a place to change trains; never
+                // past the cut before, nor up to the next one's own place
+                int even = cut[p];
+                for (int c : new int[] { even, even - 1, even + 1 })
+                    if (c > cut[p - 1] && c < cut[p + 1] && interchange(rw, sites.get(c))) {
+                        cut[p] = c;
+                        break;
+                    }
             }
-        }
+        int from = 0, to = n;
+        for (int p = 0; p < k; p++)
+            if (at >= cut[p] && at < cut[p + 1]) {
+                from = cut[p];
+                to = cut[p + 1];
+            }
         List<Call> calls = new ArrayList<>();
         int stops = 0;
         for (int i = from; i <= to; i++) {
@@ -258,6 +272,12 @@ public final class MtrServices {
         for (Call c : calls)
             id = mix(id ^ Railways.key(c.hub().site()));
         return new Service(kind, Collections.unmodifiableList(calls), id == 0 ? 1 : id);
+    }
+
+    /** Whether a service may well end here: a big city, or a station where three or more lines meet. */
+    private static boolean interchange(Railways rw, CitySites.Site site) {
+        Railways.Hub hub = rw.hubOf(site);
+        return hub != null && (big(rw, hub) || rw.partnersOf(site).size() >= 3);
     }
 
     private static int endTo(Railways.Hub hub, CitySites.Site partner) {

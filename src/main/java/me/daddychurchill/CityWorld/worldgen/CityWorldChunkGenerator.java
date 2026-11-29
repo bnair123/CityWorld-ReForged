@@ -181,7 +181,7 @@ public class CityWorldChunkGenerator extends ChunkGenerator {
      * The stamp a world made now carries ({@link #madeWith}): 73, for 7.3. The first stamp was a bare 7 (7.0 to
      * 7.2); from 7.3 it is major x 10 + minor, so every later one sorts after it.
      */
-    public static final int MADE_WITH = 75;
+    public static final int MADE_WITH = 76;
 
     /** The first stamp with deep oceans and highways (7.0). */
     public static final int MADE_WITH_OCEANS = 7;
@@ -194,6 +194,13 @@ public class CityWorldChunkGenerator extends ChunkGenerator {
 
     /** The first stamp with a metro under each vanilla-land city ({@code cities.railways.metro}, 7.4 later builds). */
     public static final int MADE_WITH_METRO = 75;
+
+    /**
+     * The first stamp whose train services are cut at big stations, run from the nearer end's depot and may use a
+     * depot one line beyond their first station ({@code Railways.services2}; 7.4 round 24). An older world keeps
+     * the services MTR was already given.
+     */
+    public static final int MADE_WITH_SERVICES_2 = 76;
 
     /**
      * The world's stamp: the CityWorld version it was created with (the world presets and the Customize screen
@@ -780,7 +787,8 @@ public class CityWorldChunkGenerator extends ChunkGenerator {
                     // made before 7.4 unless its settings ask (its cities and highways are partly built)
                     var rails = citiesConfig().railways();
                     railways = highways != null && rails.enabledFor(madeWith() >= MADE_WITH_SMOOTH_HIGHWAYS)
-                            && !Boolean.getBoolean("cityworld.railways.off") ? new Railways(citySites, highways, rails) : null;
+                            && !Boolean.getBoolean("cityworld.railways.off") ? new Railways(citySites, highways, rails,
+                                    madeWith() >= MADE_WITH_SERVICES_2 || Boolean.getBoolean("cityworld.services2")) : null;
                     // a cable car up a big mountain beside a city: with the railways (a 7.4 world), or asked for
                     // (a world made before 7.4's metro has none: an explored city would get half a cable car)
                     cableCars = railways != null && (madeWith() >= MADE_WITH_METRO || Boolean.getBoolean("cityworld.cablecars.on"))

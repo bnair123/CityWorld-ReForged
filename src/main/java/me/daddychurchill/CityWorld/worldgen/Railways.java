@@ -271,11 +271,27 @@ public final class Railways {
     }
     private final ConcurrentHashMap<Long, java.util.Optional<Hub>> hubs = new ConcurrentHashMap<>();
 
+    private final boolean services2;
+
     public Railways(CitySites sites, Highways highways, CityWorldSettingsData.Railways settings) {
+        this(sites, highways, settings, false);
+    }
+
+    public Railways(CitySites sites, Highways highways, CityWorldSettingsData.Railways settings, boolean services2) {
         this.sites = sites;
         this.highways = highways;
         this.settings = settings;
         this.seaLevel = sites.seaLevel();
+        this.services2 = services2;
+    }
+
+    /**
+     * Whether the train services over these lines follow 7.4 round 24's rules (MtrServices, MtrStations.home): a
+     * long run is cut at a big station, a service runs from whichever end is nearer a depot, and its depot may be
+     * one line beyond its first station. By the world's stamp: an older world keeps the services it has.
+     */
+    public boolean services2() {
+        return services2;
     }
 
     public CityWorldSettingsData.Railways settings() {

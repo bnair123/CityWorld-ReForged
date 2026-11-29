@@ -400,10 +400,9 @@ public final class MtrStations {
                         MtrServices.Service service = MtrServices.serviceOn(railways, pair[0], pair[1], kind);
                         if (service == null || !seen.add(service.id()))
                             continue;
-                        // no depot its own way round (they lie past a turn back): from its other end
-                        var home0 = homeDepot(railways, service);
-                        MtrServices.Service run = home0 != null ? service : MtrServices.reversed(service);
-                        var homeOf = home0 != null ? home0 : homeDepot(railways, run);
+                        // from its other end where only that has a depot, or a nearer one (oriented)
+                        MtrServices.Service run = oriented(railways, service);
+                        var homeOf = homeDepot(railways, run);
                         if (homeOf == depot)
                             home.add(run);
                         else if (homeOf == null && unhomed.add(service.id()) && !stale())
@@ -437,14 +436,30 @@ public final class MtrStations {
                             offerRails(dimension, MtrRails.of(railways, l));
                     }
                     runs.add(new Run(service, List.copyOf(names)));
-                    if (runs.size() >= MAX_SHARES) {
-                        if (home.size() > MAX_SHARES && !stale())
+                    int shares = railways.services2() ? MAX_SHARES_2 : MAX_SHARES;
+                    if (runs.size() >= shares) {
+                        if (home.size() > shares && !stale())
                             CityWorldMod.LOGGER.warn("CityWorld: {} Depot is home to {} services and runs {}: the rest "
-                                    + "get no trains", city, home.size(), MAX_SHARES);
+                                    + "get no trains", city, home.size(), shares);
                         break;
                     }
                 }
                 offerRails(dimension, MtrRails.of(railways, depot));
+                if (!runs.isEmpty()) {
+                    // the depot's own line and the stations at its ends, with their lines: a depot one line beyond a
+                    // service's first stop is reached through a station the service never calls at
+                    offerRails(dimension, MtrRails.of(railways, line));
+                    for (var end : new me.daddychurchill.CityWorld.worldgen.CitySites.Site[] { line.link().a(), line.link().b() }) {
+                        var hub = railways.hubOf(end);
+                        if (hub != null)
+                            offerRails(dimension, MtrRails.of(railways, hub));
+                        for (var partner : railways.partnersOf(end)) {
+                            var l = railways.lineBetween(end, partner);
+                            if (l != null)
+                                offerRails(dimension, MtrRails.of(railways, l));
+                        }
+                    }
+                }
                 if (!runs.isEmpty() && city != null && !stale())
                     ROUTE_JOBS.putIfAbsent(id, new RouteJob(dimension, id, depot, city.replace('|', '/'), List.copyOf(runs),
                             railways.settings().headway(), railways.settings().trains()));
@@ -461,6 +476,11 @@ public final class MtrStations {
 
     /** A yard is split between at most this many services (it has seven sidings). */
     private static final int MAX_SHARES = 4;
+    /**
+     * From 7.4's round 24 ({@code Railways.services2}): a depot one line beyond a service's first stop brings a yard
+     * more services (two yards were home to five or six, 12 000 blocks round R23Fix's spawn), a siding each at least.
+     */
+    private static final int MAX_SHARES_2 = 6;
 
     /**
      * The depot a service runs from: the depot of the first of its lines (in call order) that has one; else, at the
@@ -469,9 +489,25 @@ public final class MtrStations {
      * (and back) without reversing on the way, so a depot past a turn back never gets a path (and searching for one
      * stops every train in the world for minutes). For the same reason a depot on another line at a later stop must
      * be on a line the train can leave by toward the first stop (the stop's {@code in} end, from the far side).
+     * Failing those (7.4 round 24 on): a depot one line beyond the first stop, through a neighbouring station.
      * A service with none this way round is run from its other end ({@link MtrServices#reversed}; queueRoutes).
      */
     public static me.daddychurchill.CityWorld.worldgen.Railways.Depot homeDepot(me.daddychurchill.CityWorld.worldgen.Railways railways, MtrServices.Service service) {
+        Home home = home(railways, service);
+        return home == null ? null : home.depot();
+    }
+
+    /** For the probe: a service's depot (its box's corner) and how far it lies, run from the better end; "none". */
+    public static String hasHome(me.daddychurchill.CityWorld.worldgen.Railways railways, MtrServices.Service service) {
+        Home home = home(railways, oriented(railways, service));
+        return home == null ? "none" : home.depot().box()[0] + "," + home.depot().box()[1] + ":" + home.far();
+    }
+
+    /** A service's depot and how many calls from the service's first it lies (its trains' empty run). */
+    private record Home(me.daddychurchill.CityWorld.worldgen.Railways.Depot depot, int far) {
+    }
+
+    private static Home home(me.daddychurchill.CityWorld.worldgen.Railways railways, MtrServices.Service service) {
         var calls = service.calls();
         int reach = calls.size() - 1; // the last call a train from the depot reaches without reversing
         for (int i = 1; i < calls.size() - 1; i++)
@@ -483,7 +519,7 @@ public final class MtrStations {
             var l = railways.lineBetween(calls.get(i).hub().site(), calls.get(i + 1).hub().site());
             var d = l == null ? null : railways.depotOf(l);
             if (d != null)
-                return d;
+                return new Home(d, i);
         }
         for (int i = 0; i <= reach; i++) {
             MtrServices.Call call = calls.get(i);
@@ -503,10 +539,49 @@ public final class MtrStations {
                 var l = railways.lineBetween(site, partner);
                 var d = l == null ? null : railways.depotOf(l);
                 if (d != null)
-                    return d;
+                    return new Home(d, i);
+            }
+        }
+        if (!railways.services2())
+            return null;
+        // one line beyond the first stop: on a line that runs straight on through a neighbouring station to the
+        // line from there to the first stop (no reversing on the way; see depotBehind for the platform it comes into)
+        var first = calls.get(0).hub().site();
+        List<me.daddychurchill.CityWorld.worldgen.CitySites.Site> near = new ArrayList<>(railways.partnersOf(first));
+        near.sort(java.util.Comparator.comparingLong(me.daddychurchill.CityWorld.worldgen.Railways::key));
+        for (var via : near) {
+            var hub = railways.hubOf(via);
+            var back = hub == null ? null : hub.attach().get(me.daddychurchill.CityWorld.worldgen.Railways.key(first));
+            if (back == null || railways.lineBetween(first, via) == null)
+                continue;
+            List<me.daddychurchill.CityWorld.worldgen.CitySites.Site> beyond = new ArrayList<>(railways.partnersOf(via));
+            beyond.sort(java.util.Comparator.comparingLong(me.daddychurchill.CityWorld.worldgen.Railways::key));
+            for (var far : beyond) {
+                var at = hub.attach().get(me.daddychurchill.CityWorld.worldgen.Railways.key(far));
+                if (at == null || at.end() != -back.end()
+                        || me.daddychurchill.CityWorld.worldgen.Railways.key(far) == me.daddychurchill.CityWorld.worldgen.Railways.key(first))
+                    continue;
+                var l = railways.lineBetween(via, far);
+                var d = l == null ? null : railways.depotOf(l);
+                if (d != null)
+                    return new Home(d, calls.size());
             }
         }
         return null;
+    }
+
+    /**
+     * The way round a service is run: its own, unless it has no depot that way (they lie past a turn back) or, in a
+     * world of 7.4's round 24 on, its other end is nearer one (a shorter empty run from the yard; a depot beyond the
+     * first stop counts as furthest).
+     */
+    private static MtrServices.Service oriented(me.daddychurchill.CityWorld.worldgen.Railways railways, MtrServices.Service service) {
+        Home own = home(railways, service);
+        if (own != null && !railways.services2())
+            return service;
+        MtrServices.Service other = MtrServices.reversed(service);
+        Home far = home(railways, other);
+        return far != null && (own == null || far.far() < own.far()) ? other : service;
     }
 
     private static void offerRails(ResourceKey<Level> dimension, java.util.Collection<MtrRails.Rail> rails) {
@@ -1318,8 +1393,14 @@ public final class MtrStations {
                         long there = routeId(depotId, 1), back = routeId(depotId, 2);
                         String type = local ? "NORMAL" : "HIGH_SPEED";
                         String kind = local ? "Local" : "Intercity";
-                        routes.add(routeJson(there, kind + ": " + run.first() + " - " + run.last(), colour, type, outStops.get(r)));
-                        routes.add(routeJson(back, kind + ": " + run.last() + " - " + run.first(), colour, type, backStops.get(r)));
+                        // a number for boards and maps: L or IC and two digits from the service (the same both ways)
+                        String number = (local ? "L" : "IC") + (10 + Math.floorMod(run.service().id() >>> 7, 90L));
+                        JsonObject thereRoute = routeJson(there, kind + ": " + run.first() + " - " + run.last(), colour, type, outStops.get(r));
+                        JsonObject backRoute = routeJson(back, kind + ": " + run.last() + " - " + run.first(), colour, type, backStops.get(r));
+                        thereRoute.addProperty("routeNumber", number);
+                        backRoute.addProperty("routeNumber", number);
+                        routes.add(thereRoute);
+                        routes.add(backRoute);
                         JsonArray ids = new JsonArray();
                         ids.add(there);
                         ids.add(back);
@@ -1643,8 +1724,13 @@ public final class MtrStations {
         var link = depot.line().link();
         long a = me.daddychurchill.CityWorld.worldgen.Railways.key(link.a()),
                 b = me.daddychurchill.CityWorld.worldgen.Railways.key(link.b());
-        if (here != a && here != b)
-            return false; // the depot's line is elsewhere: the train comes the service's way back to its start
+        if (here != a && here != b) {
+            // the depot's line is elsewhere: the train comes in from the neighbour that line ends at (one line beyond
+            // the first stop, or back along the service's own way, which is end {@code out})
+            var viaA = hub.attach().get(a);
+            var via = viaA != null ? viaA : hub.attach().get(b);
+            return via != null && via.end() == -out;
+        }
         var at = hub.attach().get(here == a ? b : a);
         return at != null && at.end() == -out;
     }

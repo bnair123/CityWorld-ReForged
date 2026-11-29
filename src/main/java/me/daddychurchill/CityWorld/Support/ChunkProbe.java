@@ -1644,7 +1644,7 @@ public final class ChunkProbe {
                 // the train services over them (MtrServices: what MTR is given), each with its calls
                 for (var s : me.daddychurchill.CityWorld.integration.mtr.MtrServices.servicesOn(rw, lines)) {
                     out.append("SERVICE ").append(s.kind()).append(' ').append(Long.toHexString(s.id())).append(' ')
-                            .append(me.daddychurchill.CityWorld.integration.mtr.MtrStations.homeDepot(rw, s) != null).append("\n");
+                            .append(me.daddychurchill.CityWorld.integration.mtr.MtrStations.hasHome(rw, s)).append("\n");
                     for (var c : s.calls())
                         out.append("CALL ").append(c.hub().site().centreX()).append(' ').append(c.hub().site().centreZ())
                                 .append(' ').append(c.in()).append(' ').append(c.out()).append(' ').append(c.stops()).append("\n");
