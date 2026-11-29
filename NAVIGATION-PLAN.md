@@ -731,6 +731,30 @@ the Customize screen, default 0.5 (today's, hashes unchanged), "Never" keeps eve
   generated far from the player still get their rails and signals.
 - Self-test PASS 232.
 
+**Round 23 follow-up (2026-11-29, mc1.21.1 `c841a27a`, Arcadia `cityworld-7.4-dev-round23f`): metros run.**
+- *The jams were in the save:* MTR saves its trains, so lines deadlocked in round 22 stood exactly where they had
+  stopped (same `railProgress` in the 23:17 save and the next day's). Signal blocks keep new trains apart but cannot
+  free trains already inside them. A watchdog (`MtrStations.watchStanding`) asks MTR for arrivals at each listing:
+  a train whose time to arrival has not changed for 15 minutes (moving trains count down; one held early leaves at a
+  fixed time) has its depot's trains cleared (MTR "clear trains": no path search, so no freeze), at most every 30
+  minutes per depot.
+- *The siding was inside the block:* a train parked in it is already "in" the block and leaves without waiting, and
+  MTR does not count it as occupying the block either, so the same nose-to-nose meeting came back. The siding is
+  now outside the block; worlds given round 23's block get the colour taken off (a rail with a negative colour
+  sends `signalColorsRemove`).
+- *Gridlock:* with the blocks working, MTR put 5 trains on a three-station line after a clear (each siding allowed
+  12), and they locked in a ring: both blocks held, each stretch between them one train over full, a tail standing in
+  each block. `Metro.Line.maxTrains()` = 1 + both stretches' whole trains (3 on a three-station line, about 11 on a
+  four-station one), set on new sidings and lowered on existing ones (`capSidings`). Frequencies unchanged: a
+  departure with no train free is skipped.
+- *Far lines had no signals:* only cities near a player were re-offered; `signalLines` re-offers the lines of the
+  city of every CityWorld depot MTR has, once a session (only the signalled rails are new).
+- *No depot path retry:* removed. Each attempt froze every train for minutes and the failing depots (Lakeview,
+  Depot 2 and 3) had all their track. A player can still press "Refresh path" in MTR's depot screen.
+- *Measured:* R22Test watched a minute at a time. 23e (siding out, no cap) gridlocked 13 minutes after its clear;
+  23f ran all 40 metro routes and all 6 railway services for 37 minutes after its last clear with none standing.
+  Self-test PASS 232; jar scan 0.
+
 **Known, left for later** (each is a planning change or rare):
 - A railway candidate can reach past the `touching` pad box, which would leave gaps in its trackbed.
 - A planning failure in `line()`/`planned()` is re-planned by every chunk.
