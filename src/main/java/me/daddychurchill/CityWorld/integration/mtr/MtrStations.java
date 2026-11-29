@@ -284,9 +284,25 @@ public final class MtrStations {
         return null;
     }
 
-    /** How often each of CityWorld's depots has been asked to work out its paths again (a broken one stops). */
+    /**
+     * A depot's path asked for again. MTR works out a depot's path once, when asked, and one asked while its line's
+     * rails were still waiting to be sent fails with PATH_NOT_FOUND. But MTR searches on the server thread and while it
+     * searches (minutes, for a line 13 000 blocks long, and longest when there is no path) no train in the world moves.
+     * So a failing depot is asked again only when it could help: rails have gone to MTR since it was last asked and
+     * none are waiting; at most {@link #MAX_RETRIES} times, after which it is given up for good (kept with the offers:
+     * {@link #gaveUpKey}). A player can still press MTR's "Refresh path" on the depot.
+     */
     private static final Map<Long, Integer> RETRIES = new java.util.concurrent.ConcurrentHashMap<>();
-    private static final int MAX_RETRIES = 10;
+    private static final int MAX_RETRIES = 3;
+    /** Rail batches sent this session, per dimension; and per depot, that count when its path was last asked for. */
+    private static final Map<ResourceKey<Level>, Integer> railsSent = new HashMap<>();
+    private static final Map<Long, Integer> askedAt = new HashMap<>();
+
+    /** The offer key saying a depot's path is no longer asked for. */
+    private static long gaveUpKey(long depotId) {
+        long k = depotId * 0xD6E8FEB86659FD93L ^ 0x47_41_56_45_55_50L;
+        return k == 0 ? 1 : k;
+    }
 
     /** Dimensions that have had rails sent since their depots were last looked at (a failed path may now be found). */
     private static final Set<ResourceKey<Level>> railsSince = java.util.concurrent.ConcurrentHashMap.newKeySet();
@@ -599,6 +615,8 @@ public final class MtrStations {
         cablePlanned.clear();
         metroPlanned.clear();
         RETRIES.clear();
+        railsSent.clear();
+        askedAt.clear();
         planned.clear();
         railsSince.clear();
         inFlight.clear();
@@ -794,14 +812,6 @@ public final class MtrStations {
             });
         }
     }
-
-    /**
-     * Not asked again: MTR works out a depot's path once, when asked, and one asked while its line was still being
-     * drawn fails with PATH_NOT_FOUND. 7.4 round 23 asked such depots again, but MTR searches on the server thread and
-     * while it searches (minutes, for a line 13 000 blocks long, and longest when there is no path) no train in the
-     * world moves; the depots measured failing (Lakeview, R22Test) had all their track, so asking again only froze the
-     * network. A player can still press MTR's "Refresh path" on the depot.
-     */
 
     /** Per metro siding (by its ends, {@link #sidingKey}): the most trains its line can run ({@code Line.maxTrains}). */
     private static final Map<String, Integer> TRAIN_CAPS = new java.util.concurrent.ConcurrentHashMap<>();
@@ -1110,6 +1120,7 @@ public final class MtrStations {
                 offered.add(rail.id());
             saveOffered();
             railsSince.add(dimension);
+            railsSent.merge(dimension, 1, Integer::sum);
             CityWorldMod.LOGGER.info("CityWorld: {} MTR rail(s) in {}", rails.size(), dimension.location());
         });
     }
@@ -1469,18 +1480,34 @@ public final class MtrStations {
                         }
                     cableSent.add(job);
                 }
-                // CityWorld's own depots whose paths were not found (the line was not all there yet): try again
+                // CityWorld's own depots whose paths were not found: asked again once more track is in (see RETRIES)
                 List<Long> retry = new ArrayList<>();
+                int railsNow = railsSent.getOrDefault(dimension, 0);
                 for (JsonObject depot : depots) {
                     long id = depot.get("id").getAsLong();
                     JsonArray routeIds = depot.has("routeIds") ? depot.getAsJsonArray("routeIds") : null;
                     String status = depot.has("lastGeneratedStatus") ? depot.get("lastGeneratedStatus").getAsString() : "";
-                    if (routeIds != null && routeIds.size() > 0 && routeIds.get(0).getAsLong() == routeId(id, 1)
-                            && !status.equals("SUCCESSFUL") && !status.equals("NONE")
-                            && RETRIES.merge(id, 1, Integer::sum) <= MAX_RETRIES) {
-                        retry.add(id);
-                        railsSince.add(dimension); // and look again next time, in case this one fails too
+                    if (routeIds == null || routeIds.size() == 0 || routeIds.get(0).getAsLong() != routeId(id, 1)
+                            || status.equals("SUCCESSFUL") || status.equals("NONE") || offered.contains(gaveUpKey(id)))
+                        continue;
+                    if (!RAILS.isEmpty()) {
+                        railsSince.add(dimension); // track still waiting to go: look again once it is in
+                        continue;
                     }
+                    // asked this session and not yet again: once more whatever (MTR may have been asked before it
+                    // had the routes); otherwise only with new track, or the same search fails the same way
+                    boolean second = askedAt.containsKey(id) && !RETRIES.containsKey(id);
+                    if (!second && askedAt.getOrDefault(id, 0) == railsNow)
+                        continue;
+                    if (RETRIES.merge(id, 1, Integer::sum) > MAX_RETRIES) {
+                        offered.add(gaveUpKey(id));
+                        CityWorldMod.LOGGER.warn("CityWorld: MTR finds no path for depot \"{}\" ({}); not asked again "
+                                + "(MTR's \"Refresh path\" on the depot still works)",
+                                depot.has("name") ? depot.get("name").getAsString() : id, status);
+                        continue;
+                    }
+                    askedAt.put(id, railsNow);
+                    retry.add(id);
                 }
                 if (sent.isEmpty() && platformOut.isEmpty() && metroSent.isEmpty() && cableSent.isEmpty()) {
                     inFlight.remove(dimension);
@@ -1521,6 +1548,8 @@ public final class MtrStations {
                         retry.add(job.depotId());
                         names.append(names.length() == 0 ? "" : ", ").append(job.base());
                     }
+                    for (long id : retry)
+                        askedAt.put(id, railsSent.getOrDefault(dimension, 0));
                     saveOffered();
                     if (numbered > 0)
                         CityWorldMod.LOGGER.info("CityWorld: {} MTR platform(s) numbered in {}", numbered, dimension.location());

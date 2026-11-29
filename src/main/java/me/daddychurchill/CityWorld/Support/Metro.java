@@ -242,22 +242,12 @@ public final class Metro {
         }
 
         /**
-         * Whether a loop's rail is in one of its two terminal signal blocks (MTR: one train in a block at a time). At
-         * the negative end the crossover and the high track from it to the terminal: a train reverses there and leaves
-         * on the track the next one crosses onto, so two met nose to nose and neither could move. At the positive end
-         * the crossover and the low track from it through the terminal up to the siding: a train leaving the
-         * siding goes out through the platform the next one crosses into. The next train waits before the crossover, and
-         * a train due out of the siding waits in it while one is coming in. The siding itself is outside the block
-         * (taken out of it, by a negative colour, in worlds given round 23's first version): a train parked in a
-         * siding inside the block does not hold it, so both went in and met nose to nose again.
-         */
-        /**
          * The most trains a loop can run without gridlock. Each terminal block holds one train; between them, the low
          * track from the positive block down to the negative crossover and the high track back up hold whole trains
          * (no longer than the siding). With both blocks taken and each stretch full, the last train of each stretch
-         * stands with its tail in the block ahead of the other's and nothing can move: that takes one train more per
-         * stretch than fits, plus the two in the blocks (7.4 round 23: five trains on a three-station line). A
-         * shuttle runs one.
+         * stands with its tail in the block ahead of the other's and nothing can move (7.4 round 23: five trains on a
+         * three-station line, whose stretches hold one each). Kept well short of that: the whole trains both
+         * stretches hold, and one more. A shuttle runs one.
          */
         public int maxTrains() {
             if (!loops())
@@ -273,6 +263,16 @@ public final class Metro {
                     blockX(to * 16 + 14, LOW_TRACK), blockZ(to * 16 + 14, LOW_TRACK) };
         }
 
+        /**
+         * Whether a loop's rail is in one of its two terminal signal blocks (MTR: one train in a block at a time). At
+         * the negative end the crossover and the high track from it to the terminal: a train reverses there and leaves
+         * on the track the next one crosses onto, so two met nose to nose and neither could move. At the positive end
+         * the crossover and the low track from it through the terminal up to the siding: a train leaving the
+         * siding goes out through the platform the next one crosses into. The next train waits before the crossover, and
+         * a train due out of the siding waits in it while one is coming in. The siding itself is outside the block
+         * (taken out of it, by a negative colour, in worlds given round 23's first version): a train parked in a
+         * siding inside the block does not hold it, so both went in and met nose to nose again.
+         */
         private boolean terminalBlock(int b0, int b1, int c) {
             int[] n = crossNeg(), p = crossPos();
             return c == HIGH_TRACK && b1 <= n[0] || c == LOW_TRACK && b0 >= p[1] && b1 <= sidingStart();
