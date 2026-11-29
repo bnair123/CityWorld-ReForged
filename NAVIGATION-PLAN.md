@@ -776,6 +776,27 @@ the Customize screen, default 0.5 (today's, hashes unchanged), "Never" keeps eve
   fails the same way; City has no failing depot). The Mapleville railway corridor runs 2-10 minutes late with trains
   standing a minute or two at signals (congestion, not a jam).
 
+**Round 23h (2026-11-29, mc1.21.1 `e173424b`, Arcadia `cityworld-7.4-dev-round23h`): a code review; the depot retry that was still there.**
+
+A read of rounds 22 to 23g (code only, nothing run in game).
+
+- *The retry was not gone:* round 23's follow-up removed its own retry, but the older one in `sendRoutes` still
+  asked every failing depot again, up to 10 times a session, 30 s apart, each ask re-arming the next. Each ask is a
+  path search that stops every train for minutes. Now: once more in the session the depot was made (MTR may have been
+  asked before it had the routes); after that only when rails have gone to MTR since the last ask and none are
+  waiting; 3 at most, then given up for good (`gaveUpKey` in `cityworld_mtr_offered.txt`) with a warning naming the
+  depot. "Refresh path" still works.
+- *Comments:* the terminal block's note is back on `terminalBlock`; `maxTrains`' note says what the code does.
+- *Found, not changed:*
+  - A service whose only depots lie past a turn back gets no depot and no trains, and nothing says so.
+  - A board or line map at a station that never gets routes keeps `MtrPids.waiting` set: MTR's data is listed every
+    30 s while a player stands there (cost not measured).
+  - Every service that starts, ends or turns back at a station takes the innermost platform on its side (`rank` 0
+    in `stopPlatforms`): the likely cause of the Mapleville corridor's 2 to 10 minute delays.
+  - The watchdog's 15 minutes are wall clock, its looks tick-driven: a long pause counts toward it.
+  - An old world can get a second, working copy of a service beside its dead one when the home depot changes.
+- *Measured:* self-test PASS 232; jar scan 0 (positive control 2). Not run in game.
+
 **Known, left for later** (each is a planning change or rare):
 - A railway candidate can reach past the `touching` pad box, which would leave gaps in its trackbed.
 - A planning failure in `line()`/`planned()` is re-planned by every chunk.
