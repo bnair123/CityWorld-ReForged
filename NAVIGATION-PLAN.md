@@ -797,6 +797,25 @@ A read of rounds 22 to 23g (code only, nothing run in game).
   - An old world can get a second, working copy of a service beside its dead one when the home depot changes.
 - *Measured:* self-test PASS 232; jar scan 0 (positive control 2). Not run in game.
 
+**Round 23i (2026-11-29, mc1.21.1 `6998f60c`, Arcadia `cityworld-7.4-dev-round23i`): three of round 23h's findings.**
+
+- *A service with no depot:* tried from its other end (`MtrServices.reversed`, same id; `queueRoutes`). With none
+  either way a warning names the service, once a session; a depot home to more than `MAX_SHARES` services says so.
+- *Listing every 30 s:* a waiting line map gets six quick listings in a row (`QUICK_LISTS`), then the five-minute
+  one; counted afresh when routes are made.
+- *Watchdog:* `STANDING_TICKS` and `CLEARED_TICKS` count server ticks, not wall clock.
+- *Not done, and why:*
+  - Terminating services over more platforms: only the innermost platform each side has a rail onto the other
+    track (`MtrRails.plan(hub)`, "one X per end") and its own signal block. More turn-back platforms need more
+    crossovers, each sharing the throat's block; to be tried in game, not blind.
+  - Repairing a given-up depot in an old world (BrandNewDay's Lakewell Depot 2): moving its service means
+    re-making the shares of the depot that takes it, with trains out. Needs a test on a copy of the world.
+- *Ideas for smarter services (none done):* stagger the departures of services sharing a corridor (all depots
+  leave on the same phase now); end a service where the pairing turns back instead of reversing mid-route; cut
+  strokes at big cities and junctions, not evenly; headway by city size; route numbers (L1, IC2) and line names;
+  the depot nearest the first stop.
+- *Measured:* self-test PASS 232; jar scan 0 (positive control 2). Not run in game.
+
 **Known, left for later** (each is a planning change or rare):
 - A railway candidate can reach past the `touching` pad box, which would leave gaps in its trackbed.
 - A planning failure in `line()`/`planned()` is re-planned by every chunk.
