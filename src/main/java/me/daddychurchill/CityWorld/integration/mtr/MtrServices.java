@@ -64,6 +64,19 @@ public final class MtrServices {
         }
     }
 
+    /**
+     * The same service from its other end: its calls in the other order, each arriving by the end it left by. The same
+     * id (it is the same service; its trains just start at the other terminus).
+     */
+    public static Service reversed(Service service) {
+        List<Call> calls = new ArrayList<>();
+        for (int i = service.calls().size() - 1; i >= 0; i--) {
+            Call c = service.calls().get(i);
+            calls.add(new Call(c.hub(), c.out(), c.in(), c.stops()));
+        }
+        return new Service(service.kind(), Collections.unmodifiableList(calls), service.id());
+    }
+
     /** A stopping service runs over about this many lines (a stroke is cut evenly). */
     static final int LOCAL_LINES = 5;
     /** An Intercity runs over at most this many. */

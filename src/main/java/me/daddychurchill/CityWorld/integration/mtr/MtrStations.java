@@ -398,8 +398,20 @@ public final class MtrStations {
                 for (MtrServices.Kind kind : MtrServices.Kind.values())
                     for (var pair : near) {
                         MtrServices.Service service = MtrServices.serviceOn(railways, pair[0], pair[1], kind);
-                        if (service != null && seen.add(service.id()) && homeDepot(railways, service) == depot)
-                            home.add(service);
+                        if (service == null || !seen.add(service.id()))
+                            continue;
+                        // no depot its own way round (they lie past a turn back): from its other end
+                        var home0 = homeDepot(railways, service);
+                        MtrServices.Service run = home0 != null ? service : MtrServices.reversed(service);
+                        var homeOf = home0 != null ? home0 : homeDepot(railways, run);
+                        if (homeOf == depot)
+                            home.add(run);
+                        else if (homeOf == null && unhomed.add(service.id()) && !stale())
+                            CityWorldMod.LOGGER.warn("CityWorld: no depot for the {} service {} - {} (every depot on it "
+                                    + "lies past a turn back from both ends): it gets no trains",
+                                    service.kind() == MtrServices.Kind.LOCAL ? "Local" : "Intercity",
+                                    me.daddychurchill.CityWorld.Support.PlaceNames.ofCity(context, service.first().site()),
+                                    me.daddychurchill.CityWorld.Support.PlaceNames.ofCity(context, service.last().site()));
                     }
                 List<Run> runs = new ArrayList<>();
                 for (MtrServices.Service service : home) {
@@ -425,8 +437,12 @@ public final class MtrStations {
                             offerRails(dimension, MtrRails.of(railways, l));
                     }
                     runs.add(new Run(service, List.copyOf(names)));
-                    if (runs.size() >= MAX_SHARES)
+                    if (runs.size() >= MAX_SHARES) {
+                        if (home.size() > MAX_SHARES && !stale())
+                            CityWorldMod.LOGGER.warn("CityWorld: {} Depot is home to {} services and runs {}: the rest "
+                                    + "get no trains", city, home.size(), MAX_SHARES);
                         break;
+                    }
                 }
                 offerRails(dimension, MtrRails.of(railways, depot));
                 if (!runs.isEmpty() && city != null && !stale())
@@ -440,6 +456,8 @@ public final class MtrStations {
 
     /** Depots whose services have been worked out this session. */
     private static final Set<Long> planned = java.util.concurrent.ConcurrentHashMap.newKeySet();
+    /** Services found to have no depot (said once a session each). */
+    private static final Set<Long> unhomed = java.util.concurrent.ConcurrentHashMap.newKeySet();
 
     /** A yard is split between at most this many services (it has seven sidings). */
     private static final int MAX_SHARES = 4;
@@ -451,6 +469,7 @@ public final class MtrStations {
      * (and back) without reversing on the way, so a depot past a turn back never gets a path (and searching for one
      * stops every train in the world for minutes). For the same reason a depot on another line at a later stop must
      * be on a line the train can leave by toward the first stop (the stop's {@code in} end, from the far side).
+     * A service with none this way round is run from its other end ({@link MtrServices#reversed}; queueRoutes).
      */
     public static me.daddychurchill.CityWorld.worldgen.Railways.Depot homeDepot(me.daddychurchill.CityWorld.worldgen.Railways railways, MtrServices.Service service) {
         var calls = service.calls();
@@ -618,6 +637,8 @@ public final class MtrStations {
         railsSent.clear();
         askedAt.clear();
         planned.clear();
+        unhomed.clear();
+        quickLists = 0;
         railsSince.clear();
         inFlight.clear();
         MtrPids.clear();
@@ -788,9 +809,14 @@ public final class MtrStations {
         java.util.Set<ResourceKey<Level>> dims = new java.util.HashSet<>();
         for (var player : server.getPlayerList().getPlayers())
             dims.add(player.serverLevel().dimension());
+        // again every five minutes, or every 30 s while a line map waits for its station's routes: but only
+        // QUICK_LISTS times running (a station that never gets routes would have MTR listed every 30 s for ever);
+        // counted afresh whenever routes are made
+        boolean five = ticks % 6000 == 440, quick = !five && MtrPids.waiting && quickLists < QUICK_LISTS;
+        if (quick)
+            quickLists++;
         for (ResourceKey<Level> dim : dims) {
-            // again every five minutes, or every 30 s while a line map waits for its station's routes
-            if (MtrPids.PLATFORMS.containsKey(dim) && ticks % 6000 != 440 && !MtrPids.waiting)
+            if (MtrPids.PLATFORMS.containsKey(dim) && !five && !quick)
                 continue;
             Long since = inFlight.get(dim);
             if (since != null && ticks - since < TIMEOUT_TICKS)
@@ -812,6 +838,10 @@ public final class MtrStations {
             });
         }
     }
+
+    /** How many 30 s listings in a row a waiting line map gets ({@link #listPlatforms}); server thread only. */
+    private static final int QUICK_LISTS = 6;
+    private static int quickLists;
 
     /** Per metro siding (by its ends, {@link #sidingKey}): the most trains its line can run ({@code Line.maxTrains}). */
     private static final Map<String, Integer> TRAIN_CAPS = new java.util.concurrent.ConcurrentHashMap<>();
@@ -912,24 +942,24 @@ public final class MtrStations {
 
     /**
      * Per train seen arriving (platform, route, departure index): its time to arrival at the last look (ms), and since
-     * when (wall clock ms) that time has not changed. A moving train's time counts down and one held early at a
+     * when (server ticks: a paused or frozen server is not a train standing) that time has not changed. A moving train's time counts down and one held early at a
      * platform leaves at a fixed time; only a train that cannot move keeps the same time to arrival, look after look.
      */
     private static final Map<String, long[]> standing = new HashMap<>();
-    /** When each depot was last cleared this session (wall clock ms). */
+    /** When each depot was last cleared this session (server ticks). */
     private static final Map<Long, Long> cleared = new HashMap<>();
     /**
      * How long a train may stand with an unchanging time to arrival before its depot is cleared, and how long after
-     * a clear before the same depot may be cleared again (ms). Longer than MTR's longest measured freeze while it
-     * searches a depot's path (about 9 minutes), during which every train in the world stands.
+     * a clear before the same depot may be cleared again (server ticks). Longer than MTR's longest measured freeze
+     * while it searches a depot's path (about 9 minutes), during which every train in the world stands.
      */
-    private static final long STANDING_MS = 15 * 60_000L, CLEARED_MS = 30 * 60_000L;
+    private static final long STANDING_TICKS = 15 * 60 * 20L, CLEARED_TICKS = 30 * 60 * 20L;
 
     /**
      * Two trains that meet nose to nose on a single track (a metro terminal's stub, before round 23's signal blocks)
      * wait for each other for ever, and MTR keeps them so across saves. Every listing, the arrivals at the platforms
      * of CityWorld's depots' routes are asked for; a route with a train whose time to arrival has not changed for
-     * {@link #STANDING_MS} has its depots cleared (MTR's "clear trains": the trains are removed and the timetable's
+     * {@link #STANDING_TICKS} has its depots cleared (MTR's "clear trains": the trains are removed and the timetable's
      * next departures leave the siding as usual). No path search: clearing does not freeze the world.
      */
     private static void watchStanding(MinecraftServer server, ServerLevel level, List<JsonObject> depots,
@@ -981,7 +1011,7 @@ public final class MtrStations {
             Map<Long, List<Long>> depotsByRoute) {
         if (!answer.has("arrivals"))
             return;
-        long now = System.currentTimeMillis();
+        long now = System.currentTimeMillis(), tick = ticks;
         Map<String, long[]> next = new HashMap<>();
         Set<Long> stuckRoutes = new HashSet<>();
         for (var e : answer.getAsJsonArray("arrivals")) {
@@ -992,9 +1022,9 @@ public final class MtrStations {
             String key = (a.has("platformId") ? a.get("platformId").getAsLong() : 0) + ":" + route + ":"
                     + (a.has("departureIndex") ? a.get("departureIndex").getAsLong() : 0);
             long[] was = standing.get(key);
-            long since = was != null && Math.abs(was[0] - eta) < 1500 ? was[1] : now;
+            long since = was != null && Math.abs(was[0] - eta) < 1500 ? was[1] : tick;
             next.put(key, new long[] { eta, since });
-            if (now - since >= STANDING_MS)
+            if (tick - since >= STANDING_TICKS)
                 stuckRoutes.add(route);
         }
         standing.clear();
@@ -1003,15 +1033,15 @@ public final class MtrStations {
         for (long route : stuckRoutes)
             for (long depot : depotsByRoute.getOrDefault(route, List.of())) {
                 Long last = cleared.get(depot);
-                if (last == null || now - last >= CLEARED_MS)
+                if (last == null || tick - last >= CLEARED_TICKS)
                     clear.add(depot);
             }
         if (clear.isEmpty())
             return;
-        clear.forEach(d -> cleared.put(d, now));
+        clear.forEach(d -> cleared.put(d, tick));
         standing.keySet().removeIf(k -> stuckRoutes.contains(Long.parseLong(k.split(":")[1])));
         CityWorldMod.LOGGER.info("CityWorld: {} route(s) with trains standing for {} minutes; clearing the trains of "
-                + "{} depot(s) so the timetable starts them again", stuckRoutes.size(), STANDING_MS / 60_000,
+                + "{} depot(s) so the timetable starts them again", stuckRoutes.size(), STANDING_TICKS / 1200,
                 clear.size());
         try {
             long[] ids = clear.stream().mapToLong(Long::longValue).toArray();
@@ -1553,6 +1583,8 @@ public final class MtrStations {
                     saveOffered();
                     if (numbered > 0)
                         CityWorldMod.LOGGER.info("CityWorld: {} MTR platform(s) numbered in {}", numbered, dimension.location());
+                    if (!sent.isEmpty() || !metroSent.isEmpty() || !cableSent.isEmpty())
+                        quickLists = 0;
                     if (!sent.isEmpty() || !metroSent.isEmpty() || !cableSent.isEmpty())
                         CityWorldMod.LOGGER.info("CityWorld: MTR services from {} depot(s) in {}: {}", sent.size(),
                                 dimension.location(), names);
