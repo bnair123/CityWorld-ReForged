@@ -816,6 +816,31 @@ A read of rounds 22 to 23g (code only, nothing run in game).
   the depot nearest the first stop.
 - *Measured:* self-test PASS 232; jar scan 0 (positive control 2). Not run in game.
 
+**Round 24 (2026-11-30, mc1.21.1 `da7385a3`, Arcadia `cityworld-7.4-dev-round24`): smarter services, for new worlds.**
+
+New rules apply to worlds stamped `made_with` 76 (`MADE_WITH_SERVICES_2`, `Railways.services2`; the Customize
+screen and the default preset stamp it). Older worlds keep the services MTR has; nothing repairs them (bnair:
+old worlds do not matter).
+
+- *Cuts:* a stroke is cut into the same number of services, each cut moved to a big city or a junction (3+
+  lines) one station either way, if there is one (`MtrServices.serviceOn`).
+- *Which end:* a service runs from the end nearer a depot (`MtrStations.oriented`).
+- *A depot one line beyond:* a service with no depot on its lines takes one on a line that runs straight through
+  a neighbouring station to its first stop (`home`, third search); `depotBehind` picks the first platform by
+  the end the train comes in by. A yard runs up to 6 services (`MAX_SHARES_2`).
+- *Route numbers:* L or IC and two digits from the service id, on every new railway route.
+- *Measured* (`survey:railways:12000` on R23Fix's `level.dat`, `-Dcityworld.services2=true` for the new rules):
+  56 Local and 29 Intercity services both ways. Without a depot: Local 11 -> 4, Intercity 2 -> 2. 7 Locals use a
+  depot beyond.
+- *Tried and dropped:* ending a service where the pairing turns back: 74 Locals for 56, and no Intercity at all
+  (all 29 turn back somewhere).
+- *Not done:*
+  - Staggered departures: every depot does leave on the same phase, but each lies a different distance from the
+    shared track, so arrivals there are already spread; shifting phases blind changes nothing. Needs the places
+    trains wait measured first.
+  - More turn-back platforms (round 23i's note).
+- Self-test PASS 232; jar scan 0 (positive control 2).
+
 **Known, left for later** (each is a planning change or rare):
 - A railway candidate can reach past the `touching` pad box, which would leave gaps in its trackbed.
 - A planning failure in `line()`/`planned()` is re-planned by every chunk.
