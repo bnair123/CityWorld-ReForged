@@ -227,7 +227,8 @@ public final class Metro {
                     boolean terminal = platform && (b0 == platformStart(stations.get(0)) && (!loop || c == HIGH_TRACK)
                             || b1 == positiveTerminal().endBlock() && (!loop || c == LOW_TRACK));
                     out.add(new me.daddychurchill.CityWorld.integration.mtr.MtrRails.Rail(a, dir, b, dir, platform, siding, speed, speed,
-                            terminal || siding).signalled(loop && terminalBlock(b0, b1, c) ? colour() : 0));
+                            terminal || siding).signalled(!loop ? 0
+                                    : siding ? -colour() : terminalBlock(b0, b1, c) ? colour() : 0));
                 }
             if (loop) {
                 // the crossovers, one way each: low to high before the negative terminal, high to low before the positive
@@ -244,12 +245,37 @@ public final class Metro {
          * Whether a loop's rail is in one of its two terminal signal blocks (MTR: one train in a block at a time). At
          * the negative end the crossover and the high track from it to the terminal: a train reverses there and leaves
          * on the track the next one crosses onto, so two met nose to nose and neither could move. At the positive end
-         * the crossover and the low track from it through the terminal to the end of the siding: a train leaving the
-         * siding goes out through the platform the next one crosses into. The next train waits before the crossover.
+         * the crossover and the low track from it through the terminal up to the siding: a train leaving the
+         * siding goes out through the platform the next one crosses into. The next train waits before the crossover, and
+         * a train due out of the siding waits in it while one is coming in. The siding itself is outside the block
+         * (taken out of it, by a negative colour, in worlds given round 23's first version): a train parked in a
+         * siding inside the block does not hold it, so both went in and met nose to nose again.
          */
+        /**
+         * The most trains a loop can run without gridlock. Each terminal block holds one train; between them, the low
+         * track from the positive block down to the negative crossover and the high track back up hold whole trains
+         * (no longer than the siding). With both blocks taken and each stretch full, the last train of each stretch
+         * stands with its tail in the block ahead of the other's and nothing can move: that takes one train more per
+         * stretch than fits, plus the two in the blocks (7.4 round 23: five trains on a three-station line). A
+         * shuttle runs one.
+         */
+        public int maxTrains() {
+            if (!loops())
+                return 1;
+            int[] n = crossNeg(), p = crossPos();
+            int train = Math.max(1, to * 16 + 14 - sidingStart());
+            return 1 + Math.max(0, p[1] - n[1]) / train + Math.max(0, p[0] - n[0]) / train;
+        }
+
+        /** The siding's two ends at rail height {@code y}: x, z, x, z (as MTR's siding positions). */
+        public int[] sidingEnds() {
+            return new int[] { blockX(sidingStart(), LOW_TRACK), blockZ(sidingStart(), LOW_TRACK),
+                    blockX(to * 16 + 14, LOW_TRACK), blockZ(to * 16 + 14, LOW_TRACK) };
+        }
+
         private boolean terminalBlock(int b0, int b1, int c) {
             int[] n = crossNeg(), p = crossPos();
-            return c == HIGH_TRACK && b1 <= n[0] || c == LOW_TRACK && b0 >= p[1];
+            return c == HIGH_TRACK && b1 <= n[0] || c == LOW_TRACK && b0 >= p[1] && b1 <= sidingStart();
         }
 
         private me.daddychurchill.CityWorld.integration.mtr.MtrRails.Node node(int b, int c, int y, int dir) {

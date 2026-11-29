@@ -91,7 +91,7 @@ public final class MtrRails {
             return new Rail(a, dirA, b, dirB, false, false, 0, speed);
         }
 
-        /** This rail in signal block {@code colour}. */
+        /** This rail in signal block {@code colour}; a negative colour takes the rail out of block {@code -colour}. */
         public Rail signalled(int colour) {
             return new Rail(a, dirA, b, dirB, platform, siding, speed, back, turnBack, cable, colour);
         }
@@ -143,7 +143,7 @@ public final class MtrRails {
             r.addProperty("canConnectRemotely", false);
             r.addProperty("canHaveSignal", true);
             JsonArray colours = new JsonArray();
-            if (signal != 0)
+            if (signal > 0)
                 colours.add(signal);
             r.add("signalColors", colours);
             r.addProperty("transportMode", cable ? "CABLE_CAR" : "TRAIN");
@@ -151,16 +151,16 @@ public final class MtrRails {
             return r;
         }
 
-        /** MTR's signal modification putting this rail in its block. */
+        /** MTR's signal modification putting this rail in its block (or, negative, taking it out of it). */
         public JsonObject signalJson() {
             JsonObject m = new JsonObject();
             m.add("position1", position(a));
             m.add("position2", position(b));
             m.addProperty("clearAll", false);
-            JsonArray add = new JsonArray();
-            add.add(signal);
+            JsonArray add = new JsonArray(), remove = new JsonArray();
+            (signal > 0 ? add : remove).add(Math.abs(signal));
             m.add("signalColorsAdd", add);
-            m.add("signalColorsRemove", new JsonArray());
+            m.add("signalColorsRemove", remove);
             return m;
         }
 

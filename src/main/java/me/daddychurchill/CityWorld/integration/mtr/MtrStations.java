@@ -583,9 +583,10 @@ public final class MtrStations {
         railsSince.clear();
         inFlight.clear();
         MtrPids.clear();
-        regenerated.clear();
-        depotsFailing = false;
-        railsSent = 0;
+        standing.clear();
+        cleared.clear();
+        linesSignalled.clear();
+        TRAIN_CAPS.clear();
         offered = null;
         offeredFile = null;
     }
@@ -750,9 +751,8 @@ public final class MtrStations {
         for (var player : server.getPlayerList().getPlayers())
             dims.add(player.serverLevel().dimension());
         for (ResourceKey<Level> dim : dims) {
-            // again every five minutes, or every 30 s while a line map waits for its station's routes or one of
-            // CityWorld's depots has no path yet
-            if (MtrPids.PLATFORMS.containsKey(dim) && ticks % 6000 != 440 && !MtrPids.waiting && !depotsFailing)
+            // again every five minutes, or every 30 s while a line map waits for its station's routes
+            if (MtrPids.PLATFORMS.containsKey(dim) && ticks % 6000 != 440 && !MtrPids.waiting)
                 continue;
             Long since = inFlight.get(dim);
             if (since != null && ticks - since < TIMEOUT_TICKS)
@@ -761,12 +761,13 @@ public final class MtrStations {
             if (level == null)
                 continue;
             MtrPids.waiting = false;
-            depotsFailing = false;
             api.send(api.listData, server, level, api.newListRequest(), listed -> {
                 try {
                     JsonObject have = JsonParser.parseString(api.json(listed)).getAsJsonObject();
                     MtrPids.remember(dim, objects(have, "platforms"), objects(have, "routes"));
-                    regenerateFailed(server, level, objects(have, "depots"));
+                    signalLines(level, objects(have, "depots"));
+                    capSidings(server, level, objects(have, "sidings"));
+                    watchStanding(server, level, objects(have, "depots"), objects(have, "routes"));
                 } catch (Throwable t) {
                     CityWorldMod.LOGGER.warn("CityWorld: listing MTR platforms failed: {}", t.toString());
                 }
@@ -774,48 +775,220 @@ public final class MtrStations {
         }
     }
 
-    /** One of CityWorld's depots has routes but no path: list again (and ask again) every 30 s. */
-    private static volatile boolean depotsFailing;
-    /** Per depot asked again: how many times this session, and {@link #railsSent} when last asked. */
-    private static final Map<Long, long[]> regenerated = new HashMap<>();
-    /** How often a depot whose path MTR could not find may be asked again (ticks), and how many times a session. */
-    private static final int REGENERATE_TICKS = 6000, REGENERATE_TIMES = 3;
-    /** Rails sent to MTR this session: a depot is only asked again once more track has gone. */
-    private static long railsSent;
+    /**
+     * Not asked again: MTR works out a depot's path once, when asked, and one asked while its line was still being
+     * drawn fails with PATH_NOT_FOUND. 7.4 round 23 asked such depots again, but MTR searches on the server thread and
+     * while it searches (minutes, for a line 13 000 blocks long, and longest when there is no path) no train in the
+     * world moves; the depots measured failing (Lakeview, R22Test) had all their track, so asking again only froze the
+     * network. A player can still press MTR's "Refresh path" on the depot.
+     */
+
+    /** Per metro siding (by its ends, {@link #sidingKey}): the most trains its line can run ({@code Line.maxTrains}). */
+    private static final Map<String, Integer> TRAIN_CAPS = new java.util.concurrent.ConcurrentHashMap<>();
+
+    private static String sidingKey(int[] ends) {
+        boolean swap = ends[0] > ends[2] || ends[0] == ends[2] && ends[1] > ends[3];
+        return swap ? ends[2] + "," + ends[3] + "," + ends[0] + "," + ends[1]
+                : ends[0] + "," + ends[1] + "," + ends[2] + "," + ends[3];
+    }
 
     /**
-     * MTR works out a depot's path once, when asked; asked while the line was still being drawn (its far end not yet
-     * generated, a Chunky run say), it fails with PATH_NOT_FOUND and its trains never leave the yard. CityWorld's
-     * depots with routes whose last attempt did not succeed are asked again, but only once more track has reached MTR
-     * since the last ask, at most every five minutes and three times a session: MTR searches on the server thread, and
-     * while it searches a long line's path (minutes, for one 13 000 blocks long) no train in the world moves.
+     * A metro siding allowed more trains than its line can run ({@link #TRAIN_CAPS}): a line offered before 7.4's
+     * round 23 was allowed twelve, and MTR sends more out whenever trains fall behind, until the line locks solid.
+     * Lowered to the line's limit; a departure with no train free is skipped (the frequency stays).
      */
-    private static void regenerateFailed(MinecraftServer server, ServerLevel level, List<JsonObject> depots) {
+    private static void capSidings(MinecraftServer server, ServerLevel level, List<JsonObject> sidings) {
+        if (TRAIN_CAPS.isEmpty())
+            return;
+        JsonArray out = new JsonArray();
+        for (JsonObject s : sidings) {
+            if (!s.has("position1") || !s.has("position2") || !s.has("maxVehicles"))
+                continue;
+            JsonObject a = s.getAsJsonObject("position1"), b = s.getAsJsonObject("position2");
+            Integer cap = TRAIN_CAPS.get(sidingKey(new int[] { a.get("x").getAsInt(), a.get("z").getAsInt(),
+                    b.get("x").getAsInt(), b.get("z").getAsInt() }));
+            if (cap == null || s.get("maxVehicles").getAsInt() <= cap)
+                continue;
+            s.addProperty("maxVehicles", cap);
+            out.add(s);
+        }
+        if (out.isEmpty())
+            return;
+        try {
+            JsonObject request = new JsonObject();
+            request.add("sidings", out);
+            for (String k : new String[] { "stations", "depots", "platforms", "routes", "lifts", "rails",
+                    "signalModifications", "homes", "landmarks" })
+                request.add(k, new JsonArray());
+            int count = out.size();
+            api.send(api.updateData, server, level, api.newUpdateRequest(request.toString()),
+                    updated -> CityWorldMod.LOGGER.info("CityWorld: {} metro siding(s) limited to the trains their "
+                            + "lines can run", count));
+        } catch (Throwable t) {
+            CityWorldMod.LOGGER.warn("CityWorld: could not limit metro sidings: {}", t.toString());
+        }
+    }
+
+    /** CityWorld's depots whose city's metro lines were offered again this session. */
+    private static final Set<Long> linesSignalled = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
+    /**
+     * The metro lines of the city of each of CityWorld's depots MTR has, offered again once a session: a line drawn
+     * before 7.4's round 23 lacks the signal blocks at its terminals, and {@link #nearPlayers} only reaches the cities
+     * round a player. Only the signalled rails are new to MTR (they are different offers), so this sends a few dozen
+     * rails a line, once.
+     */
+    private static void signalLines(ServerLevel level, List<JsonObject> depots) {
+        if (offered == null || !(level.getChunkSource()
+                .getGenerator() instanceof me.daddychurchill.CityWorld.worldgen.CityWorldChunkGenerator gen))
+            return;
+        List<int[]> spots = new ArrayList<>();
+        for (JsonObject d : depots) {
+            if (!d.has("id") || !d.has("position1") || !d.has("position2"))
+                continue;
+            long id = d.get("id").getAsLong();
+            if (!ourDepot(id) || !linesSignalled.add(id))
+                continue;
+            JsonObject a = d.getAsJsonObject("position1"), b = d.getAsJsonObject("position2");
+            spots.add(new int[] { (a.get("x").getAsInt() + b.get("x").getAsInt()) / 2,
+                    (a.get("z").getAsInt() + b.get("z").getAsInt()) / 2 });
+        }
+        if (spots.isEmpty())
+            return;
+        ResourceKey<Level> dimension = level.dimension();
+        plan(() -> {
+            try {
+                var context = gen.getContext(level);
+                var sites = gen.citySites();
+                if (sites == null || !context.metro)
+                    return;
+                Set<me.daddychurchill.CityWorld.worldgen.CitySites.Site> seen = new HashSet<>();
+                for (int[] spot : spots) {
+                    var site = sites.influencing(spot[0] >> 4, spot[1] >> 4);
+                    if (site == null || !seen.add(site))
+                        continue;
+                    var lines = me.daddychurchill.CityWorld.Support.Metro.linesOf(context, site);
+                    for (var line : new me.daddychurchill.CityWorld.Support.Metro.Line[] { lines.ew(), lines.ns() })
+                        if (line != null && line.loops()) {
+                            offerRails(dimension, line.rails(line.floor(context) + 1 + sites.shift(site)));
+                            TRAIN_CAPS.put(sidingKey(line.sidingEnds()), line.maxTrains());
+                        }
+                }
+            } catch (Throwable t) {
+                CityWorldMod.LOGGER.warn("CityWorld: offering the metro lines of MTR depots failed: {}", t.toString());
+            }
+        });
+    }
+
+    /**
+     * Per train seen arriving (platform, route, departure index): its time to arrival at the last look (ms), and since
+     * when (wall clock ms) that time has not changed. A moving train's time counts down and one held early at a
+     * platform leaves at a fixed time; only a train that cannot move keeps the same time to arrival, look after look.
+     */
+    private static final Map<String, long[]> standing = new HashMap<>();
+    /** When each depot was last cleared this session (wall clock ms). */
+    private static final Map<Long, Long> cleared = new HashMap<>();
+    /**
+     * How long a train may stand with an unchanging time to arrival before its depot is cleared, and how long after
+     * a clear before the same depot may be cleared again (ms). Longer than MTR's longest measured freeze while it
+     * searches a depot's path (about 9 minutes), during which every train in the world stands.
+     */
+    private static final long STANDING_MS = 15 * 60_000L, CLEARED_MS = 30 * 60_000L;
+
+    /**
+     * Two trains that meet nose to nose on a single track (a metro terminal's stub, before round 23's signal blocks)
+     * wait for each other for ever, and MTR keeps them so across saves. Every listing, the arrivals at the platforms
+     * of CityWorld's depots' routes are asked for; a route with a train whose time to arrival has not changed for
+     * {@link #STANDING_MS} has its depots cleared (MTR's "clear trains": the trains are removed and the timetable's
+     * next departures leave the siding as usual). No path search: clearing does not freeze the world.
+     */
+    private static void watchStanding(MinecraftServer server, ServerLevel level, List<JsonObject> depots,
+            List<JsonObject> routes) {
         if (offered == null)
             return;
-        List<Long> again = new ArrayList<>();
+        Map<Long, List<Long>> depotsByRoute = new HashMap<>();
         for (JsonObject d : depots) {
-            if (!d.has("id") || !d.has("lastGeneratedStatus"))
-                continue;
-            String status = d.get("lastGeneratedStatus").getAsString();
-            if ("SUCCESSFUL".equals(status) || "GENERATING".equals(status) || "NONE".equals(status))
-                continue;
-            if (!d.has("routeIds") || d.getAsJsonArray("routeIds").isEmpty())
+            if (!d.has("id") || !d.has("routeIds") || !"SUCCESSFUL".equals(
+                    d.has("lastGeneratedStatus") ? d.get("lastGeneratedStatus").getAsString() : ""))
                 continue;
             long id = d.get("id").getAsLong();
             if (!ourDepot(id))
                 continue;
-            long[] last = regenerated.get(id); // {times, ticks, railsSent}
-            if (last != null && (last[0] >= REGENERATE_TIMES || ticks - last[1] < REGENERATE_TICKS || railsSent == last[2]))
-                continue;
-            depotsFailing = true;
-            regenerated.put(id, new long[] { last == null ? 1 : last[0] + 1, ticks, railsSent });
-            again.add(id);
+            for (var r : d.getAsJsonArray("routeIds"))
+                depotsByRoute.computeIfAbsent(r.getAsLong(), k -> new ArrayList<>()).add(id);
         }
-        if (!again.isEmpty()) {
-            CityWorldMod.LOGGER.info("CityWorld: asking MTR again for the paths of {} depot(s) it could not route",
-                    again.size());
-            generate(server, level, again);
+        Set<Long> platforms = new HashSet<>();
+        for (JsonObject r : routes) {
+            if (!r.has("id") || !depotsByRoute.containsKey(r.get("id").getAsLong()) || !r.has("routePlatformData"))
+                continue;
+            for (var stop : r.getAsJsonArray("routePlatformData"))
+                if (stop.getAsJsonObject().has("platformId"))
+                    platforms.add(stop.getAsJsonObject().get("platformId").getAsLong());
+        }
+        if (platforms.isEmpty())
+            return;
+        JsonObject request = new JsonObject();
+        JsonArray ids = new JsonArray();
+        platforms.forEach(ids::add);
+        request.add("platformIds", ids);
+        request.addProperty("maxCountPerPlatform", 3);
+        request.addProperty("maxCountTotal", platforms.size() * 3);
+        try {
+            api.send(api.arrivals, server, level, api.newArrivals(request.toString()), answered -> {
+                try {
+                    stillStanding(server, level, JsonParser.parseString(api.json(answered)).getAsJsonObject(),
+                            depotsByRoute);
+                } catch (Throwable t) {
+                    CityWorldMod.LOGGER.warn("CityWorld: reading MTR arrivals failed: {}", t.toString());
+                }
+            });
+        } catch (Throwable t) {
+            CityWorldMod.LOGGER.warn("CityWorld: could not ask MTR for arrivals: {}", t.toString());
+        }
+    }
+
+    private static void stillStanding(MinecraftServer server, ServerLevel level, JsonObject answer,
+            Map<Long, List<Long>> depotsByRoute) {
+        if (!answer.has("arrivals"))
+            return;
+        long now = System.currentTimeMillis();
+        Map<String, long[]> next = new HashMap<>();
+        Set<Long> stuckRoutes = new HashSet<>();
+        for (var e : answer.getAsJsonArray("arrivals")) {
+            JsonObject a = e.getAsJsonObject();
+            if (!a.has("realtime") || !a.get("realtime").getAsBoolean() || !a.has("arrival") || !a.has("routeId"))
+                continue;
+            long eta = a.get("arrival").getAsLong() - now, route = a.get("routeId").getAsLong();
+            String key = (a.has("platformId") ? a.get("platformId").getAsLong() : 0) + ":" + route + ":"
+                    + (a.has("departureIndex") ? a.get("departureIndex").getAsLong() : 0);
+            long[] was = standing.get(key);
+            long since = was != null && Math.abs(was[0] - eta) < 1500 ? was[1] : now;
+            next.put(key, new long[] { eta, since });
+            if (now - since >= STANDING_MS)
+                stuckRoutes.add(route);
+        }
+        standing.clear();
+        standing.putAll(next);
+        Set<Long> clear = new HashSet<>();
+        for (long route : stuckRoutes)
+            for (long depot : depotsByRoute.getOrDefault(route, List.of())) {
+                Long last = cleared.get(depot);
+                if (last == null || now - last >= CLEARED_MS)
+                    clear.add(depot);
+            }
+        if (clear.isEmpty())
+            return;
+        clear.forEach(d -> cleared.put(d, now));
+        standing.keySet().removeIf(k -> stuckRoutes.contains(Long.parseLong(k.split(":")[1])));
+        CityWorldMod.LOGGER.info("CityWorld: {} route(s) with trains standing for {} minutes; clearing the trains of "
+                + "{} depot(s) so the timetable starts them again", stuckRoutes.size(), STANDING_MS / 60_000,
+                clear.size());
+        try {
+            long[] ids = clear.stream().mapToLong(Long::longValue).toArray();
+            api.send(api.clearByDepotIds, server, level, api.newDepotIds(ids), done -> {
+            });
+        } catch (Throwable t) {
+            CityWorldMod.LOGGER.warn("CityWorld: could not ask MTR to clear depots: {}", t.toString());
         }
     }
 
@@ -918,7 +1091,6 @@ public final class MtrStations {
             saveOffered();
             railsSince.add(dimension);
             CityWorldMod.LOGGER.info("CityWorld: {} MTR rail(s) in {}", rails.size(), dimension.location());
-            railsSent += rails.size();
         });
     }
 
@@ -1198,7 +1370,9 @@ public final class MtrStations {
                         for (JsonObject siding : yards.get(t)) {
                             double length = siding.has("railLength") ? siding.get("railLength").getAsDouble() : 62;
                             siding.add("vehicleCars", train(job.trains().metro(), Math.min(62, length), 2));
-                            siding.addProperty("maxVehicles", nd == 1 ? perSiding(metroHeadway, METRO_TRAINS, yards.get(t).size()) : 1);
+                            siding.addProperty("maxVehicles", nd == 1
+                                    ? Math.min(job.line().maxTrains(), perSiding(metroHeadway, METRO_TRAINS, yards.get(t).size()))
+                                    : 1);
                             sidingOut.add(siding);
                         }
                     }
@@ -1609,9 +1783,9 @@ public final class MtrStations {
     private static final class Api {
         final Field main;
         final Method sendMessage, parseJson, toJson;
-        final Constructor<?> clientData, jsonReader, updateRequest, listRequest, depotIds;
+        final Constructor<?> clientData, jsonReader, updateRequest, listRequest, depotIds, arrivalsRequest;
         final Class<?> serialized;
-        final String updateData, listData, generateByDepotIds;
+        final String updateData, listData, generateByDepotIds, clearByDepotIds, arrivals;
 
         Api() throws Exception {
             ClassLoader cl = MtrStations.class.getClassLoader();
@@ -1637,6 +1811,13 @@ public final class MtrStations {
             listData = (String) processor.getField("LIST_DATA").get(null);
             generateByDepotIds = (String) processor.getField("GENERATE_BY_DEPOT_IDS").get(null);
             depotIds = Class.forName("org.mtr.core.operation.DepotOperationByIds", false, cl).getConstructor(reader);
+            clearByDepotIds = (String) processor.getField("CLEAR_BY_DEPOT_IDS").get(null);
+            arrivals = (String) processor.getField("ARRIVALS").get(null);
+            arrivalsRequest = Class.forName("org.mtr.core.operation.ArrivalsRequest", false, cl).getConstructor(reader);
+        }
+
+        Object newArrivals(String json) throws Exception {
+            return arrivalsRequest.newInstance(jsonReader.newInstance(parseJson.invoke(null, json)));
         }
 
         boolean ready() throws Exception {
