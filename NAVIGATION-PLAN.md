@@ -893,6 +893,53 @@ old worlds do not matter).
   Where no place is clear the first is still taken (not counted).
 - Self-test PASS 232; jar scan 0 (control 2). Not run in game.
 
+**Round 28 (2026-11-30, mc1.21.1 `0e85b501`, Navigator `537eca0`, Arcadia `cityworld-7.4-dev-round28`): BrandestNewestDay (stamp 76, ~1M chunks) mended in place; a central station with ICE; denser trains.**
+
+- *Lost stations:* a railway station inside one of our own metro stations' zones was skipped as "a player's" (9 of
+  34). Only a player's own stations stop ours now (`coveredByPlayers`), and railway stations are rechecked once a
+  session. In game: Greenview, Northbridge, Foxvale, Foxhill, Clearmoor and Silverdale made.
+- *Passing trains:* they keep off the innermost platform on their side (the turn-back, where terminating trains wait).
+- *Central station and ICE:* `hubReach` (new setting, 12000; the Railways group is now full at 16) turns on the
+  ICE expresses on any stamp-76 world. The ICE runs the furthest big cities through the central station (the one
+  nearest spawn), with at most a 1.4× detour and opposite branches paired. It is gold on the map and boards.
+  Stamp 77 (`MADE_WITH_HUB`) also widens the central station to six pairs and makes no cut there. In game: ICE34,
+  ICE69, ICE80; the hub is Hollowmouth east.
+- *Colours:* each IC has a colour of its own (still hollow); the ICE are all gold.
+- *Headways:* Local default 50 s (was 100), IC and ICE half as often, metro as often as a Local (bnair: as dense
+  as the network can take).
+- *Depot posts:* `Depot.outside()` read the ground beside a depot's lead as inside the yard, so a wall post went on
+  every block. Fixed.
+- *In game:* all 13 depots were re-sent and their trains cleared. From 20:18 the server ran about 20 s behind,
+  continuously, for 45 minutes. Trains looked frozen and ran 900–1200 s late, and ICE34, IC51, L29, L65 and L86 had no
+  path (see round 29).
+
+**Round 29 (2026-11-30, mc1.21.1 `30b3236f`, Arcadia `cityworld-7.4-dev-round29`): MTR's path search was the lag.**
+
+- *Measured:* in 21 of 25 jstack samples the server thread was in MTR's `PathFinder.findPath`, under
+  `Depot.tick`. MTR runs its whole simulation on the server thread (`Main.manualTick`), so the whole network
+  stalls while it searches.
+- *Why:* six depots' routes had a hop with no path on MTR's rails, and where there is none MTR searches the whole
+  network, once for each siding. From the 20:25 save (`hops.py`):
+  - L86 ends on Meadfield 3, a platform trains from Rockby can't enter; inner platform 4 can turn them back.
+  - Northbridge 5 → Highstead 4, Silverdale 3 → Rockby 2 → Harborbridge 6, Lakefield ↔ Sandton.
+  - The save had no rails between Lakefield and Sandton. But MTR had written no rails to disk since 17:47, though
+    the log shows rails sent at 20:29, so the save is not proof that track is missing.
+  - Not settled: whether the wrong-side picks come from `stopPlatforms` (the attach end or side at those stations
+    on this stamp-76 plan) or from stale routes.
+- *Fix:* `MtrPaths` reads MTR's live rail graph (`Simulator.positionsToRail`, by reflection). It walks the graph by
+  the siding path finder's rules (`dgraph_lib`'s, which matched every depot status in the save), in a box 3000
+  blocks round the two ends.
+  - Before a route goes out, the whole round is walked: yard → stops out → stops back → yard.
+  - A platform the previous stop can't reach is swapped for one of that station's platforms that it can reach,
+    preferring one that also reaches the next stop. Each swap is logged.
+  - A service with still no path is left out (its depot share gets no routes) once the hop has been missing for a
+    minute and no rails are waiting.
+  - A failing depot is not asked again when its own routes have a hop with no path.
+- *Revision 29* re-sends only depots whose paths MTR didn't find (`REVISE_WORKING = false`), so working services
+  keep their trains.
+- Self-test PASS; exact bytecode check finds 0 `System.exit`/`Runtime.halt` calls (positive control 2). The quick
+  byte scan's 5 hits are false hits, the same as round 28's jar. Not yet run in game.
+
 **Known, left for later** (each is a planning change or rare):
 - A railway candidate can reach past the `touching` pad box, which would leave gaps in its trackbed.
 - A planning failure in `line()`/`planned()` is re-planned by every chunk.
