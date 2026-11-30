@@ -96,13 +96,18 @@ public final class MtrStations {
      * passing trains kept off the turn-back platforms, and the ICE expresses): the depot's routes and sidings are
      * replaced, a few depots at a time ({@link #MAX_REVISIONS}), since each one's paths are worked out again.
      */
-    private static final long ROUTES_REVISION = 29;
+    private static final long ROUTES_REVISION = 30;
     private static final int MAX_REVISIONS = 3;
     /**
      * Whether this revision sends again the depots already on the one before whose paths MTR found. Round 29 only
      * mends routes MTR found no path for (a platform its rails don't reach), so those keep their trains running.
      */
     private static final boolean REVISE_WORKING = false;
+    /**
+     * The oldest revision whose working depots {@link #REVISE_WORKING} keeps (28: the ICE and lost stations; 29 checks
+     * hops on MTR's rails, 30 hides the services left out for want of a path).
+     */
+    private static final long OLDEST_KEPT = 28;
 
     private static long revisedKey(long depotId) {
         return revisedKey(depotId, ROUTES_REVISION);
@@ -118,11 +123,14 @@ public final class MtrStations {
     private static final Set<Long> NO_PATH = java.util.concurrent.ConcurrentHashMap.newKeySet();
 
     /**
-     * Whether a depot of ours is on the revision before this one and MTR found the paths of every one of its shares
+     * Whether a depot of ours is on a recent revision ({@link #OLDEST_KEPT} on) and MTR found the paths of every one of its shares
      * (the job's services each from a depot of their own).
      */
     private static boolean pathsFound(List<JsonObject> depots, RouteJob job) {
-        if (!offered.contains(revisedKey(job.depotId(), ROUTES_REVISION - 1)))
+        boolean recent = false;
+        for (long v = OLDEST_KEPT; v < ROUTES_REVISION; v++)
+            recent |= offered.contains(revisedKey(job.depotId(), v));
+        if (!recent)
             return false;
         for (int r = 0; r < job.runs().size(); r++) {
             JsonObject d = byId(depots, splitDepot(job.depotId(), r));
@@ -245,6 +253,14 @@ public final class MtrStations {
     private static boolean failingAwhile(long depotId) {
         long now = System.currentTimeMillis();
         return now - FAILING_SINCE.computeIfAbsent(depotId, k -> now) >= FAILING_FOR;
+    }
+
+    /** Why each depot's routes were last held back (each reason logged once). */
+    private static final Map<Long, String> WAITS = new java.util.concurrent.ConcurrentHashMap<>();
+
+    private static void waits(RouteJob job, String why) {
+        if (!why.equals(WAITS.put(job.depotId(), why)))
+            CityWorldMod.LOGGER.info("CityWorld: {} Depot's services wait: {}", job.city(), why);
     }
 
     private static String name(JsonObject platform) {
@@ -659,10 +675,11 @@ public final class MtrStations {
                         }
                     }
                 }
-                if (!runs.isEmpty() && city != null && !stale())
-                    ROUTE_JOBS.putIfAbsent(id, new RouteJob(dimension, id, depot, city.replace('|', '/'), List.copyOf(runs),
-                            railways.settings().headway(), railways.settings().trains(), Set.copyOf(needed),
-                            railways.settings().capTrains()));
+                if (!runs.isEmpty() && city != null && !stale()
+                        && ROUTE_JOBS.putIfAbsent(id, new RouteJob(dimension, id, depot, city.replace('|', '/'), List.copyOf(runs),
+                                railways.settings().headway(), railways.settings().trains(), Set.copyOf(needed),
+                                railways.settings().capTrains())) == null && !offered.contains(revisedKey(id)))
+                    CityWorldMod.LOGGER.info("CityWorld: {} Depot's {} service(s) queued for MTR", city, runs.size());
             } catch (Throwable t) {
                 CityWorldMod.LOGGER.warn("CityWorld: planning MTR services failed: {}", t.toString());
             }
@@ -1140,6 +1157,7 @@ public final class MtrStations {
                     signalLines(level, objects(have, "depots"));
                     capSidings(server, level, objects(have, "sidings"));
                     watchStanding(server, level, objects(have, "depots"), objects(have, "routes"));
+                    clearAllOnce(server, level, objects(have, "depots"));
                 } catch (Throwable t) {
                     CityWorldMod.LOGGER.warn("CityWorld: listing MTR platforms failed: {}", t.toString());
                 }
@@ -1361,6 +1379,36 @@ public final class MtrStations {
     }
 
     /** Whether a depot id is one CityWorld offered, or a share of one (see {@link #splitDepot}). */
+    /**
+     * Every train of CityWorld's depots taken off once, for revision {@link #CLEARED_AT} (7.4 round 30): after round
+     * 28's 45 minutes of lag every train ran 15 to 30 minutes late, MTR sends another out for each late one, and half
+     * the network stood in queues. The timetable then starts again from the yards. A clear asks MTR for no path.
+     */
+    private static final long CLEARED_AT = 30;
+
+    private static void clearAllOnce(MinecraftServer server, ServerLevel level, List<JsonObject> depots) {
+        long key = revisedKey(0x434C_4541_524CL, CLEARED_AT);
+        if (offered == null || offered.contains(key))
+            return;
+        List<Long> ids = new ArrayList<>();
+        for (JsonObject d : depots)
+            if (d.has("id") && ourDepot(d.get("id").getAsLong()) && d.has("routeIds") && d.getAsJsonArray("routeIds").size() > 0)
+                ids.add(d.get("id").getAsLong());
+        offered.add(key);
+        saveOffered();
+        if (ids.isEmpty())
+            return;
+        try {
+            api.send(api.clearByDepotIds, server, level, api.newDepotIds(ids.stream().mapToLong(Long::longValue).toArray()),
+                    cleared -> {
+                    });
+            CityWorldMod.LOGGER.info("CityWorld: the trains of {} depot(s) taken off once; the timetable starts again "
+                    + "from the yards", ids.size());
+        } catch (Throwable t) {
+            CityWorldMod.LOGGER.warn("CityWorld: could not ask MTR to clear depots: {}", t.toString());
+        }
+    }
+
     private static boolean ourDepot(long id) {
         if (offered.contains(id))
             return true;
@@ -1570,7 +1618,7 @@ public final class MtrStations {
                 for (RouteJob job : jobs) {
                     JsonObject depot = byId(depots, job.depotId());
                     if (depot == null)
-                        continue; // not in MTR yet
+                        { waits(job, "its depot is not in MTR yet"); continue; }
                     if (depot.has("routeIds") && depot.getAsJsonArray("routeIds").size() > 0) {
                         // CityWorld's own from an earlier revision: sent again (a few a time); else the player's own
                         boolean ours = offered.contains(job.key());
@@ -1585,15 +1633,15 @@ public final class MtrStations {
                             continue;
                         }
                         if (revisions >= MAX_REVISIONS)
-                            continue; // next time
+                            { waits(job, "other depots are being revised first"); continue; }
                         revisions++;
                         revising.add(job.depotId());
                     }
                     if (!offered.containsAll(job.rails()))
-                        continue; // its track not all in MTR yet: next time
+                        { waits(job, "some of its track is not offered to MTR yet"); continue; }
                     List<JsonObject> yard = inBox(sidings, job.depot().box());
                     if (yard.size() < job.runs().size())
-                        continue; // the yard not in MTR yet: next time
+                        { waits(job, "its yard's sidings are not in MTR yet"); continue; }
                     // every stop's platform, both ways
                     List<List<JsonObject>> outStops = new ArrayList<>(), backStops = new ArrayList<>();
                     boolean ready = true;
@@ -1612,7 +1660,7 @@ public final class MtrStations {
                         backStops.add(back);
                     }
                     if (!ready)
-                        continue; // a station not in MTR yet: next time
+                        { waits(job, "a station it calls at has no platforms in MTR yet"); continue; }
                     var d = job.depot();
                     // sidings ordered along the world axis across the yard; share r takes the r-th even slice
                     int n = job.runs().size();
@@ -1643,7 +1691,7 @@ public final class MtrStations {
                                 FAILING_SINCE.remove(splitDepot(job.depotId(), r));
                         }
                     if (later)
-                        continue;
+                        { waits(job, RAILS.isEmpty() ? "a hop has no path on MTR's rails (left out after a minute)" : "track is still being sent to MTR"); continue; }
                     for (int r = 0; r < n; r++) {
                         Run run = job.runs().get(r);
                         List<JsonObject> share = yard.subList(from[r], from[r + 1]);
@@ -1670,7 +1718,17 @@ public final class MtrStations {
                             dep.add("routeIds", new JsonArray());
                             depotOut.add(dep);
                             NO_PATH.add(depotId);
-                            CityWorldMod.LOGGER.warn("CityWorld: no path on MTR's rails for {}; left out", run.label());
+                            // its routes from before kept off the map and boards (a line no train runs on misleads)
+                            String kind = run.service().kind() == MtrServices.Kind.LOCAL ? "Local"
+                                    : run.service().kind() == MtrServices.Kind.EXPRESS ? "ICE" : "Intercity";
+                            for (int w = 1; w <= 2; w++) {
+                                JsonObject gone = routeJson(routeId(depotId, w), kind + ": " + (w == 1
+                                        ? run.first() + " - " + run.last() : run.last() + " - " + run.first()),
+                                        0x808080, "NORMAL", w == 1 ? outStops.get(r) : backStops.get(r));
+                                gone.addProperty("hidden", true);
+                                routes.add(gone);
+                            }
+                            CityWorldMod.LOGGER.warn("CityWorld: no path on MTR's rails for {}; left out (hidden)", run.label());
                             continue;
                         }
                         NO_PATH.remove(depotId);
