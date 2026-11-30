@@ -841,6 +841,30 @@ old worlds do not matter).
   - More turn-back platforms (round 23i's note).
 - Self-test PASS 232; jar scan 0 (positive control 2).
 
+**Round 25 (2026-11-30, mc1.21.1 `58a64888`, Arcadia `cityworld-7.4-dev-round25`): round 24 in game; depots by service, every platform a turn-back.**
+
+- *Round 24 measured in game* (R24Test: fresh ICNG world, R23Fresh's seed, Chunky radius 5000, watched 65
+  minutes by a subagent): 25 depots (20 metro, 5 railway), all SUCCESSFUL; 10 railway routes (L60, L30, L18,
+  IC93, IC61 each way) and 40 metro routes all ran; no metro train frozen in any look; no world freeze; no depot
+  retried. One jam: L30 Oldport - Mapleville stood about 17 minutes outside Mapleville platform 4 until the
+  watchdog cleared it. L60, L30 and IC61 all start and end at that one platform (a train every 40 s).
+- *Every platform turns trains back* (`MtrRails.plan(hub)`): each platform has a rail out onto the other track
+  at each end and its own signal block (the innermost keep red and blue; outward orange, yellow, lime / cyan,
+  purple, pink). `stopPlatforms` picks a platform on the side by the service's id for every call.
+- *Depots by service* (stamp 76): `Railways.depotWanted`: a line has a depot when it is the first line of its
+  stopping service, before the service first turns back, where a yard fits (`yardOf`); else the first from the
+  other end. Probe (`survey:railways:12000`, R23Fix's `level.dat`, `-Dcityworld.services2=true`): services
+  without a depot 6 -> 0 of 85; 55 yards used where round 24 used 47.
+- *Routes wait for their track:* a `RouteJob` carries the ids of every rail it needs and is sent once all are
+  in `offered`.
+- *`cities.railways.capTrains`* (default true): `trainsFor` = round trip (track at 40 blocks/s, 40 s a call)
+  over the headway, x 1.5, + 1, at most 20 / 16. The speeds are guesses: check against R25's lateness.
+- *bnair's list (2026-11-30):* buses later (wanted); no line names (L / IC numbers are enough); still to do:
+  interchanges and fare zones, lifts, station looks (screenshots and proposals first), Navigator on the real
+  services. MTR's siding fields `delayedVehicleSpeedIncreasePercentage` and
+  `delayedVehicleReduceDwellTimePercentage` are untried.
+- Self-test PASS 232; jar scan 0 (positive control 2). Not yet run in game.
+
 **Known, left for later** (each is a planning change or rare):
 - A railway candidate can reach past the `touching` pad box, which would leave gaps in its trackbed.
 - A planning failure in `line()`/`planned()` is re-planned by every chunk.
