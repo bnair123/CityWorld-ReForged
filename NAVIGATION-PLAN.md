@@ -938,7 +938,37 @@ old worlds do not matter).
 - *Revision 29* re-sends only depots whose paths MTR didn't find (`REVISE_WORKING = false`), so working services
   keep their trains.
 - Self-test PASS; exact bytecode check finds 0 `System.exit`/`Runtime.halt` calls (positive control 2). The quick
-  byte scan's 5 hits are false hits, the same as round 28's jar. Not yet run in game.
+  byte scan's 5 hits are false hits, the same as round 28's jar.
+- *In game (BrandestNewestDay, 21:22–22:30):* no lag but the 2 s spike at load in any session.
+  - A depot's routes go out only once a player is within 768 blocks, so the failing depots needed a visit.
+  - Sunhaven: L65 (Ravenby–Sandton) was left out. MTR has no rails at all between Lakefield and Sandton (the
+    fresh 21:21 save agrees), even though the job's rails count as offered. So "offered" can hold rails MTR
+    lacks, and they are never sent again. Left for later.
+  - Silverdale yard (5979,4848): L30's Rockby platform 2 was swapped for 3 and the service sent. L86
+    (Rockby–Meadfield) was left out.
+  - ICE34 and IC51 then had paths and trains. Only L29, L30, L65 and L86 were still without.
+- *Testing notes:* the first visit sat silent for 15 minutes (round 30 logs why). The Xbox Game Bar overlay took
+  focus and paused the single-player game: `pauseOnLostFocus:false` was set in Arcadia's `options.txt` for the
+  test and set back after; opening the world to LAN is not an option.
+
+**Round 30 (2026-11-30, mc1.21.1 `843d0537`, Arcadia `cityworld-7.4-dev-round30`): why a depot waits; left-out services hidden; all trains cleared once.**
+
+- *Logging:* a held-back depot logs its reason once per reason ("services wait: …"), and a newly queued depot
+  says so.
+- *Hidden:* a service left out for want of a path has its old routes sent `hidden`, so the map and boards stop
+  showing a line no train runs on.
+- *Revision 30:* working depots on revision 28 or later keep their routes (`OLDEST_KEPT`), so only the left-out
+  ones are re-sent.
+- *Cleared once:* every CityWorld depot's trains are taken off once (`CLEARED_AT 30`). After round 28's lag the
+  trains ran 15–30 minutes late, MTR sent another train out for each late one, and with the server keeping up
+  half the network still stood: 200–300 of about 470 arrivals frozen, IC58, IC74, ICE34 and L98 about a minute
+  later every minute.
+- *In game:* 87 depots cleared at 22:34. In the first 4 minutes 0 frozen and at most 31 s late. From about 22:40,
+  L66, L34 and ICE34 again lost about a minute a minute. By 23:01 frozen was 100–150 of about 430, and most
+  routes were late by 500–900 s and still slipping. There were 2 lag warnings all session, so this is capacity,
+  not lag: a Local every 50 s (IC and ICE every 100 s) is more than the track carries. Next is the headway
+  (bnair's call: back to 100 s, or 67 s) or more track (the bypass tracks bnair suggested).
+- Self-test PASS 232; exact exit/halt check 0 (control 2).
 
 **Known, left for later** (each is a planning change or rare):
 - A railway candidate can reach past the `touching` pad box, which would leave gaps in its trackbed.
