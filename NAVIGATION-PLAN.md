@@ -865,6 +865,22 @@ old worlds do not matter).
   `delayedVehicleReduceDwellTimePercentage` are untried.
 - Self-test PASS 232; jar scan 0 (positive control 2). Not yet run in game.
 
+**Round 26 (2026-11-30, mc1.21.1 `bec38296`, Navigator `55622ec`, Arcadia `cityworld-7.4-dev-round26`): round 25 in game; a pause.**
+
+- *Round 25 in game* (R25Test, fresh ICNG world, R23Fresh's seed; a subagent watched 2 h, then its session ended
+  and the game ran on unwatched for 10 h): 35 depots (20 metro, 15 railway) all SUCCESSFUL; 28 railway routes
+  (14 services, both ways) all with trains; no world freeze; Mapleville never froze (round 24's 17-minute queue
+  gone). Watchdog cleared a depot 22 times in 12 h.
+- *Open:* three short Locals stood frozen in about half of 120 looks: Glenstead - Lakecrest (79), Springbury -
+  Midtown (66), Hillcrest - Lakehurst (60). Not diagnosed. Suspects: round 25's turn-back crossovers on the other
+  side's track (two trains nose to nose in a throat), or a depot one line beyond. Logs: scratchpad
+  `r25-watch.log`, `r25-watch4.log`; world `saves/R25Test` in Arcadia.
+- *Navigator* `/nav train <city>`: fewest-changes journey by service number (needs `MtrServices.routeNumber`,
+  `MtrStations.runs`). Built, not run in game.
+- *`cities.railways.fareZone`* (default 0, off): rings of that many blocks round the origin as MTR fare zones.
+- *Station looks:* six pictures from R25Test (scratchpad `r25-look-1..6.png`), sent to bnair; proposals to follow.
+- *Paused by bnair (2026-11-30):* lifts, station looks, buses. Self-test PASS 232; jar scan 0 (control 2).
+
 **Known, left for later** (each is a planning change or rare):
 - A railway candidate can reach past the `touching` pad box, which would leave gaps in its trackbed.
 - A planning failure in `line()`/`planned()` is re-planned by every chunk.
