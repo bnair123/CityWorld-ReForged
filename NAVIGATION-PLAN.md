@@ -881,6 +881,18 @@ old worlds do not matter).
 - *Station looks:* six pictures from R25Test (scratchpad `r25-look-1..6.png`), sent to bnair; proposals to follow.
 - *Paused by bnair (2026-11-30):* lifts, station looks, buses. Self-test PASS 232; jar scan 0 (control 2).
 
+**Round 27 (2026-11-30, mc1.21.1 `e8d9f43b`, Arcadia `cityworld-7.4-dev-round27`): bnair's R25Test notes.**
+
+- *Throat:* round 25's "every platform crosses over" undone (bnair saw every track joined to every platform and
+  wants the side split: a side's platforms on its own track, only the two inner crossing over). Mapleville's
+  terminating services share its inner platform again; the 17-minute queue may come back (capTrains still on).
+  Likeliest cause of round 25's three jamming Locals; unconfirmed.
+- *A highway through a station:* `clearOfHighways` checks only the first straight run out of the city's own
+  gates, and `hub()` took the first place anyway when none was clear. Stamp 76: also `clearOfAllHighways`
+  (every highway link near the footprint). Probe: 18 of 84 stations move, none lost, every service keeps a depot.
+  Where no place is clear the first is still taken (not counted).
+- Self-test PASS 232; jar scan 0 (control 2). Not run in game.
+
 **Known, left for later** (each is a planning change or rare):
 - A railway candidate can reach past the `touching` pad box, which would leave gaps in its trackbed.
 - A planning failure in `line()`/`planned()` is re-planned by every chunk.
