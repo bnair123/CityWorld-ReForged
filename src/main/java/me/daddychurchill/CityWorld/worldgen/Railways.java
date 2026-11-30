@@ -699,7 +699,8 @@ public final class Railways {
                     first = p;
                     firstSide = s;
                 }
-                if (clearOfHighways(p[0], p[1], dir, s, terminus, hw, reachLo, reachHi, gates)) {
+                if (clearOfHighways(p[0], p[1], dir, s, terminus, hw, reachLo, reachHi, gates)
+                        && (!services2 || clearOfAllHighways(p[0], p[1], dir, s, terminus, hw, reachLo, reachHi))) {
                     place = p;
                     side = s;
                     break;
@@ -792,6 +793,25 @@ public final class Railways {
                 if (c >= cHi)
                     break;
             }
+        return true;
+    }
+
+    /**
+     * Whether a station's footprint keeps clear of every highway near it, its whole length (7.4 round 27, worlds stamped
+     * 76): {@link #clearOfHighways} looks only at the first straight run out of the city's own gates, and a highway
+     * bending back, or one between two other cities, went straight through a station (R25Test).
+     */
+    private boolean clearOfAllHighways(double ox, double oz, int dir, int side, boolean terminus, double hw,
+            double reachLo, double reachHi) {
+        double ux = DIRS[dir][0], uz = DIRS[dir][1], nx = -uz * side, nz = ux * side;
+        double keep = highways.halfWidth() + Highways.SIDE + 4;
+        double aLo = -reachLo - (terminus ? APPROACH : 0) - keep, aHi = reachHi + keep;
+        double cLo = (terminus ? -hw : -hw - BUILDING_DEPTH - FORECOURT) - keep, cHi = hw + keep;
+        double r = Math.max(Math.abs(aLo), aHi) + Math.max(Math.abs(cLo), cHi);
+        double mid = (aLo + aHi) / 2;
+        for (Highways.Link h : highways.linksTouching((int) (ox - r), (int) (oz - r), (int) (ox + r), (int) (oz + r)))
+            if (passes(h, ox + ux * mid, oz + uz * mid, ux, uz, nx, nz, (aHi - aLo) / 2, cLo, cHi))
+                return false;
         return true;
     }
 

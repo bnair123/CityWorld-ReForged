@@ -1755,8 +1755,9 @@ public final class MtrStations {
             through = true;
         }
         long h = service * 0x9E3779B97F4A7C15L ^ (long) hub.x(0, 0) * 31 ^ (long) hub.z(0, 0);
-        // any platform on its side, by the service: every platform turns trains back (MtrRails, 7.4 round 25)
-        int rank = 1 + (int) Math.floorMod(h ^ h >>> 29, 1L << 20);
+        // passing through: any platform on its side, by the service; starting, ending or turning back: the innermost,
+        // the only one with a rail onto the other track (MtrRails' throat: the owner's side split, 7.4 round 27)
+        int rank = through ? (int) Math.floorMod(h ^ h >>> 29, 1L << 20) : 0;
         JsonObject out = pickPlatform(platforms, hub, outSide, rank), back = pickPlatform(platforms, hub, backSide, rank);
         return out == null || back == null ? null : new JsonObject[] { out, back };
     }
