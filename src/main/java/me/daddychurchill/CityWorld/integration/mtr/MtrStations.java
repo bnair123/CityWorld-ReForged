@@ -79,14 +79,15 @@ public final class MtrStations {
      * route each way and its own share of the sidings.
      */
     private record RouteJob(ResourceKey<Level> dimension, long depotId, me.daddychurchill.CityWorld.worldgen.Railways.Depot depot, String city, List<Run> runs,
-            int headway, me.daddychurchill.CityWorld.worldgen.CityWorldSettingsData.Trains trains) {
+            int headway, me.daddychurchill.CityWorld.worldgen.CityWorldSettingsData.Trains trains, Set<Long> rails,
+            boolean capTrains) {
         long key() {
             return routeKey(depotId);
         }
     }
 
-    /** A service and its calls' station names (in call order). */
-    private record Run(MtrServices.Service service, List<String> names) {
+    /** A service, its calls' station names (in call order) and its length along the track (blocks, one way). */
+    private record Run(MtrServices.Service service, List<String> names, double length) {
         String first() {
             return names.get(0);
         }
@@ -413,29 +414,39 @@ public final class MtrStations {
                                     me.daddychurchill.CityWorld.Support.PlaceNames.ofCity(context, service.last().site()));
                     }
                 List<Run> runs = new ArrayList<>();
+                // every rail these services and the way to the yard need: the routes are made once MTR has them all
+                // (a depot's path asked for before its track is in fails, and asking again stops every train)
+                Set<Long> needed = new HashSet<>();
+                java.util.function.Consumer<java.util.Collection<MtrRails.Rail>> offerRails = rails -> {
+                    for (MtrRails.Rail rail : rails)
+                        needed.add(rail.id());
+                    offerRails(dimension, rails);
+                };
                 for (MtrServices.Service service : home) {
                     List<String> names = new ArrayList<>();
+                    double length = 0;
                     for (MtrServices.Call call : service.calls()) {
                         var hub = call.hub();
                         String name = me.daddychurchill.CityWorld.Support.PlaceNames.ofCity(context, hub.site());
                         names.add(name == null ? "?" : name.replace('|', '/'));
                         offer(dimension, name, hub.minX(), hub.minZ(), hub.maxX(), hub.maxZ());
                         numberLater(dimension, hub);
-                        offerRails(dimension, MtrRails.of(railways, hub));
+                        offerRails.accept(MtrRails.of(railways, hub));
                         // every line at the station, not just the service's: two lines leaving the same end share
                         // their first stretch, which belongs to one of them
                         for (var partner : railways.partnersOf(hub.site())) {
                             var l = railways.lineBetween(hub.site(), partner);
                             if (l != null)
-                                offerRails(dimension, MtrRails.of(railways, l));
+                                offerRails.accept(MtrRails.of(railways, l));
                         }
                     }
                     for (int i = 0; i + 1 < service.calls().size(); i++) {
                         var l = railways.lineBetween(service.calls().get(i).hub().site(), service.calls().get(i + 1).hub().site());
                         if (l != null)
-                            offerRails(dimension, MtrRails.of(railways, l));
+                            offerRails.accept(MtrRails.of(railways, l));
+                        length += lengthOf(l, service.calls().get(i).hub().site(), service.calls().get(i + 1).hub().site());
                     }
-                    runs.add(new Run(service, List.copyOf(names)));
+                    runs.add(new Run(service, List.copyOf(names), length));
                     int shares = railways.services2() ? MAX_SHARES_2 : MAX_SHARES;
                     if (runs.size() >= shares) {
                         if (home.size() > shares && !stale())
@@ -444,30 +455,57 @@ public final class MtrStations {
                         break;
                     }
                 }
-                offerRails(dimension, MtrRails.of(railways, depot));
+                offerRails.accept(MtrRails.of(railways, depot));
                 if (!runs.isEmpty()) {
                     // the depot's own line and the stations at its ends, with their lines: a depot one line beyond a
                     // service's first stop is reached through a station the service never calls at
-                    offerRails(dimension, MtrRails.of(railways, line));
+                    offerRails.accept(MtrRails.of(railways, line));
                     for (var end : new me.daddychurchill.CityWorld.worldgen.CitySites.Site[] { line.link().a(), line.link().b() }) {
                         var hub = railways.hubOf(end);
                         if (hub != null)
-                            offerRails(dimension, MtrRails.of(railways, hub));
+                            offerRails.accept(MtrRails.of(railways, hub));
                         for (var partner : railways.partnersOf(end)) {
                             var l = railways.lineBetween(end, partner);
                             if (l != null)
-                                offerRails(dimension, MtrRails.of(railways, l));
+                                offerRails.accept(MtrRails.of(railways, l));
                         }
                     }
                 }
                 if (!runs.isEmpty() && city != null && !stale())
                     ROUTE_JOBS.putIfAbsent(id, new RouteJob(dimension, id, depot, city.replace('|', '/'), List.copyOf(runs),
-                            railways.settings().headway(), railways.settings().trains()));
+                            railways.settings().headway(), railways.settings().trains(), Set.copyOf(needed),
+                            railways.settings().capTrains()));
             } catch (Throwable t) {
                 CityWorldMod.LOGGER.warn("CityWorld: planning MTR services failed: {}", t.toString());
             }
         });
     }
+
+    /** A line's length along its route (its corners), or straight between its cities where it has none. */
+    private static double lengthOf(me.daddychurchill.CityWorld.worldgen.Railways.Line line,
+            me.daddychurchill.CityWorld.worldgen.CitySites.Site a, me.daddychurchill.CityWorld.worldgen.CitySites.Site b) {
+        double length = 0;
+        if (line != null && line.corners() != null)
+            for (int i = 0; i + 1 < line.corners().size(); i++)
+                length += Math.hypot(line.corners().get(i + 1)[0] - line.corners().get(i)[0],
+                        line.corners().get(i + 1)[1] - line.corners().get(i)[1]);
+        return length > 0 ? length : Math.hypot(a.centreX() - b.centreX(), a.centreZ() - b.centreZ());
+    }
+
+    /**
+     * The trains a railway service needs out to keep its headway: its round trip (the track at {@link #RUN_SPEED}
+     * blocks a second, {@link #STOP_SECONDS} a call, each way) over the headway, half as many again for trains
+     * running late, and one; never more than {@code most}. MTR sends another train out whenever one is late, so
+     * without this a service on busy track puts out all {@code most}.
+     */
+    static int trainsFor(double length, int stops, int headway, int most) {
+        if (headway <= 0)
+            return 1;
+        double round = 2 * (length / RUN_SPEED + stops * STOP_SECONDS);
+        return Math.max(2, Math.min(most, (int) Math.ceil(1.5 * round / headway) + 1));
+    }
+
+    private static final double RUN_SPEED = 40, STOP_SECONDS = 40;
 
     /** Depots whose services have been worked out this session. */
     private static final Set<Long> planned = java.util.concurrent.ConcurrentHashMap.newKeySet();
@@ -1335,6 +1373,8 @@ public final class MtrStations {
                         done.add(job); // routes of the player's own
                         continue;
                     }
+                    if (!offered.containsAll(job.rails()))
+                        continue; // its track not all in MTR yet: next time
                     List<JsonObject> yard = inBox(sidings, job.depot().box());
                     if (yard.size() < job.runs().size())
                         continue; // the yard not in MTR yet: next time
@@ -1421,7 +1461,10 @@ public final class MtrStations {
                             double length = siding.has("railLength") ? siding.get("railLength").getAsDouble() : platform;
                             siding.add("vehicleCars", train(local ? job.trains().local() : job.trains().intercity(),
                                     Math.min(platform, length), 4));
-                            siding.addProperty("maxVehicles", perSiding(headway, local ? LOCAL_TRAINS : INTERCITY_TRAINS, share.size()));
+                            int most = local ? LOCAL_TRAINS : INTERCITY_TRAINS;
+                            siding.addProperty("maxVehicles", perSiding(headway, job.capTrains()
+                                    ? trainsFor(run.length(), run.service().stops().size(), headway, most) : most,
+                                    share.size()));
                             sidingOut.add(siding);
                         }
                     }
@@ -1705,7 +1748,8 @@ public final class MtrStations {
             through = true;
         }
         long h = service * 0x9E3779B97F4A7C15L ^ (long) hub.x(0, 0) * 31 ^ (long) hub.z(0, 0);
-        int rank = through ? (int) Math.floorMod(h ^ h >>> 29, 1L << 20) : 0;
+        // any platform on its side, by the service: every platform turns trains back (MtrRails, 7.4 round 25)
+        int rank = 1 + (int) Math.floorMod(h ^ h >>> 29, 1L << 20);
         JsonObject out = pickPlatform(platforms, hub, outSide, rank), back = pickPlatform(platforms, hub, backSide, rank);
         return out == null || back == null ? null : new JsonObject[] { out, back };
     }

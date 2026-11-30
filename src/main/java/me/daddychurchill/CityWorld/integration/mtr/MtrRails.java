@@ -38,6 +38,12 @@ public final class MtrRails {
     /** km/h: open line, a bend (a 45° arc of only {@code curveRadius} blocks), platforms and the station throat. */
     /** Signal block colours of a station's two turn-back platforms (red and blue, as MTR's dyes draw them). */
     static final int TURN_BACK_RIGHT = 0xB02E26, TURN_BACK_LEFT = 0x3C44AA;
+    /**
+     * The blocks of a side's other platforms, outward from the innermost (7.4 round 25: every platform turns trains
+     * back, each its own block; orange, yellow, lime on the right, cyan, purple, pink on the left).
+     */
+    private static final int[] TURN_BACK_MORE_RIGHT = { 0xF9801D, 0xFED83D, 0x80C71F },
+            TURN_BACK_MORE_LEFT = { 0x169C9C, 0x8932B8, 0xF38BAA };
     static final int LINE_SPEED = 300, CURVE_SPEED = 80, STATION_SPEED = 80, DEPOT_SPEED = 40;
     private static final String[] ANGLES = { "E", "SEE", "SE", "SSE", "S", "SSW", "SW", "SWW", "W", "NWW", "NW", "NNW",
             "N", "NNE", "NE", "NEE" };
@@ -478,16 +484,26 @@ public final class MtrRails {
                 int steps = (int) Math.round(2 * pe / unit(d));
                 Node minus = new Node(ax, y, az, d), plus = new Node(ax + sx(d) * steps, y, az + sz(d) * steps, d);
                 boolean inner = c == innerRight || c == innerLeft;
-                // a turn-back platform and its fan rails are one signal block: a train reversing here leaves through
-                // the end the next one comes in by, and two trains meeting head on in it wait for each other forever
-                int block = inner ? (c > 0 ? TURN_BACK_RIGHT : TURN_BACK_LEFT) : 0;
+                // a platform and its fan rails are one signal block: a train reversing here leaves through the end
+                // the next one comes in by, and two trains meeting head on in it wait for each other forever. Every
+                // platform is one (7.4 round 25; before, only the innermost each side turned trains back, and three
+                // services ending at one platform of Mapleville, a train every 40 s, stood 17 minutes in a queue)
+                int rank = 0; // how many platforms of this side lie nearer the centre line
+                for (int j2 = 0; j2 < hub.pairs(); j2++)
+                    for (int s2 : tracks(rw)) {
+                        double c2 = hub.pairCentre(j2) + s2 * off;
+                        if (c2 * c > 0 && Math.abs(c2) < Math.abs(c))
+                            rank++;
+                    }
+                int[] more = c > 0 ? TURN_BACK_MORE_RIGHT : TURN_BACK_MORE_LEFT;
+                int block = c == 0 ? 0 : inner ? (c > 0 ? TURN_BACK_RIGHT : TURN_BACK_LEFT) : more[(rank - 1) % more.length];
                 rails.add(new Rail(minus, d, plus, d, true, STATION_SPEED).signalled(block));
                 // through the fan, at each end a line leaves: each platform joins the main line's track on its own side
                 // of the centre line (owner: right platforms to the right track, left to the left; nothing crosses in
                 // the throat). Right-hand running: leaving by end e a train runs e * u, on the track whose
                 // across * side * e > 0, so a side's platforms are one direction's. A train that starts, ends or
-                // turns back here stops at the innermost platform on its arrival side (pickPlatform) and leaves the
-                // way it came: only those two platforms also get a rail out onto the other track, one X per end.
+                // turns back here stops at a platform on its arrival side (pickPlatform) and leaves the way it came:
+                // each platform also gets a rail out onto the other track, at each end.
                 int sideOf = c > 0 ? 1 : -1;
                 for (int end : new int[] { 1, -1 }) {
                     if (hub.trunk(end) <= 0)
@@ -506,8 +522,8 @@ public final class MtrRails {
                         // way 1: outbound (platform to trunk), -1: inbound (trunk to platform)
                         double tc = way * end * hub.side() * off;
                         boolean ownSide = tc * sideOf > 0;
-                        // the other side's track: only the inner platforms, and only outbound (a turn-back leaving)
-                        if (!ownSide && !(inner && way > 0))
+                        // the other side's track: only outbound (a train that turned back here leaving)
+                        if (!ownSide && way < 0)
                             continue;
                         // the trunk node is the line's: on the line's own lattice from its run's start, this point
                         Node trunk = new Node(block(hub.x(a, tc)), y, block(hub.z(a, tc)), d);

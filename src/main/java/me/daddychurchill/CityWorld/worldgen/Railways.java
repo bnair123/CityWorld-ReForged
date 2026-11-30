@@ -952,17 +952,77 @@ public final class Railways {
     }
 
     /**
-     * Where a line's depot goes: one line in {@link #DEPOT_ONE_IN}, at the first stretch (from the line's middle out)
+     * Whether a line is the one its stopping service's depot goes on (7.4 round 24, {@link #services2}): the first
+     * line from the service's start, before it first turns back (MTR finds a train no way from its yard through a
+     * turn back), with a place for a yard; failing that the first from its other end. Every line is on exactly one
+     * stopping service, so each service gets one depot on its own track where the ground allows any, and an
+     * Intercity over the same lines finds one of them. Reads the plan alone (the services, and where a yard fits;
+     * never another depot), so any thread gets the same answer.
+     */
+    private boolean depotWanted(Line line) {
+        var service = me.daddychurchill.CityWorld.integration.mtr.MtrServices.serviceOn(this, line.link().a(), line.link().b(),
+                me.daddychurchill.CityWorld.integration.mtr.MtrServices.Kind.LOCAL);
+        if (service == null)
+            return false;
+        for (var way : List.of(service, me.daddychurchill.CityWorld.integration.mtr.MtrServices.reversed(service))) {
+            var calls = way.calls();
+            int reach = calls.size() - 1;
+            for (int i = 1; i < calls.size() - 1; i++)
+                if (calls.get(i).turnsBack()) {
+                    reach = i;
+                    break;
+                }
+            for (int i = 0; i < reach; i++) {
+                Line l = lineBetween(calls.get(i).hub().site(), calls.get(i + 1).hub().site());
+                if (l != null && yardOf(l) != null)
+                    return sameLink(l, line);
+            }
+        }
+        return false;
+    }
+
+    private final ConcurrentHashMap<Long, java.util.Optional<Depot>> yards = new ConcurrentHashMap<>();
+
+    /** Where a yard would fit beside a line (see {@link #planDepot}), whether or not the line gets a depot; or null. */
+    private Depot yardOf(Line line) {
+        long k = key(line.link().a()) * 0x9E3779B97F4A7C15L ^ key(line.link().b());
+        java.util.Optional<Depot> known = yards.get(k);
+        if (known == null) {
+            Depot d = null;
+            try {
+                d = planYard(line);
+            } catch (RuntimeException e) {
+                me.daddychurchill.CityWorld.CityWorldMod.LOGGER.warn("CityWorld: a railway depot FAILED", e);
+            }
+            known = java.util.Optional.ofNullable(d);
+            java.util.Optional<Depot> raced = yards.putIfAbsent(k, known);
+            if (raced != null)
+                known = raced;
+        }
+        return known.orElse(null);
+    }
+
+    /** A line's depot: by its roll, or (7.4 round 24 on) where its stopping service wants it; then where a yard fits. */
+    private Depot planDepot(Line line) {
+        if (services2)
+            return depotWanted(line) ? yardOf(line) : null;
+        Highways.Link link = line.link();
+        long roll = (key(link.a()) ^ key(link.b()) * 31) * 0x9E3779B97F4A7C15L;
+        roll ^= roll >>> 31;
+        return Math.floorMod(roll, DEPOT_ONE_IN) != 0 ? null : planYard(line);
+    }
+
+    /**
+     * Where a line's depot goes: one line in {@link #DEPOT_ONE_IN} (a world made before 7.4's round 24; after, the
+     * line its stopping service wants, {@link #depotWanted}), at the first stretch (from the line's middle out)
      * that runs straight along a compass axis on the ground for the yard and both leads, at most a block off level along
      * the yard and two along the leads, {@link #DEPOT_KEEP} from both ends, and whose side (either) is clear of cities,
      * stations, highways and other lines.
      */
-    private Depot planDepot(Line line) {
+    private Depot planYard(Line line) {
         Highways.Link link = line.link();
         long roll = (key(link.a()) ^ key(link.b()) * 31) * 0x9E3779B97F4A7C15L;
         roll ^= roll >>> 31;
-        if (Math.floorMod(roll, DEPOT_ONE_IN) != 0)
-            return null;
         double[] xs = link.x(), zs = link.z(), hs = link.h();
         Highways.Kind[] kinds = link.kind();
         int n = xs.length;

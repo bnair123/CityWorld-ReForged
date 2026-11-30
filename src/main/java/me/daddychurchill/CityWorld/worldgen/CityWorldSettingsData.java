@@ -635,14 +635,17 @@ public record CityWorldSettingsData(
      * MTR (its own: a platform block in the rail's layer) and 2 without, which suits a Create train, whose bogey lifts
      * its floor. Its edge is 1.5 blocks from the track's centre, as MTR lays it. {@code headway}: with MTR, seconds
      * between a Local's trains (a metro's run twice as often, an Intercity's half as often; MTR rounds each to its own
-     * steps: 200 s divided by a whole number); 0 is one train per service.
+     * steps: 200 s divided by a whole number); 0 is one train per service. {@code capTrains}: with MTR, a railway
+     * service may have out only the trains its timetable needs (from its length and stops, and half as many again),
+     * not 20 (16 for an Intercity): MTR sends another train whenever one runs late, and on shared track that fills the
+     * line until nothing moves.
      */
     public record Railways(java.util.Optional<Boolean> enabled, int tracks, double grade, int curveRadius, int smoothing,
             int fillMax, int clearance, int tunnel, int stationLength, int platformHeight, java.util.Optional<Boolean> metro,
-            int headway, Trains trains) {
+            int headway, Trains trains, boolean capTrains) {
 
         public static final Railways DEFAULT = new Railways(java.util.Optional.empty(), 2, 0.025, 32, 6, 10, 6, 10, 96, 0,
-                java.util.Optional.empty(), 100, Trains.DEFAULT);
+                java.util.Optional.empty(), 100, Trains.DEFAULT, true);
 
         public static final Codec<Railways> CODEC = RecordCodecBuilder.create(i -> i.group(
                 Codec.BOOL.optionalFieldOf("enabled").forGetter(Railways::enabled),
@@ -657,7 +660,8 @@ public record CityWorldSettingsData(
                 Codec.intRange(0, 3).optionalFieldOf("platformHeight", 0).forGetter(Railways::platformHeight),
                 Codec.BOOL.optionalFieldOf("metro").forGetter(Railways::metro),
                 Codec.intRange(0, 1800).optionalFieldOf("headway", 100).forGetter(Railways::headway),
-                Trains.CODEC.optionalFieldOf("trains", Trains.DEFAULT).forGetter(Railways::trains)
+                Trains.CODEC.optionalFieldOf("trains", Trains.DEFAULT).forGetter(Railways::trains),
+                Codec.BOOL.optionalFieldOf("capTrains", true).forGetter(Railways::capTrains)
         ).apply(i, Railways::new));
 
         /** A platform's height over the bed: the setting, else 1 with MTR installed and 2 without. */
