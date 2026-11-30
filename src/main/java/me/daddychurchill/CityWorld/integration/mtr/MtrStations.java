@@ -96,13 +96,159 @@ public final class MtrStations {
      * passing trains kept off the turn-back platforms, and the ICE expresses): the depot's routes and sidings are
      * replaced, a few depots at a time ({@link #MAX_REVISIONS}), since each one's paths are worked out again.
      */
-    private static final long ROUTES_REVISION = 28;
+    private static final long ROUTES_REVISION = 29;
     private static final int MAX_REVISIONS = 3;
+    /**
+     * Whether this revision sends again the depots already on the one before whose paths MTR found. Round 29 only
+     * mends routes MTR found no path for (a platform its rails don't reach), so those keep their trains running.
+     */
+    private static final boolean REVISE_WORKING = false;
 
     private static long revisedKey(long depotId) {
-        long k = (routeKey(depotId) ^ ROUTES_REVISION * 0xC2B2AE3D27D4EB4FL) * 0x9E3779B97F4A7C15L;
+        return revisedKey(depotId, ROUTES_REVISION);
+    }
+
+    private static long revisedKey(long depotId, long revision) {
+        long k = (routeKey(depotId) ^ revision * 0xC2B2AE3D27D4EB4FL) * 0x9E3779B97F4A7C15L;
         k ^= k >>> 29;
         return k == 0 ? 2 : k;
+    }
+
+    /** Depots (split ones too) whose service MTR's rails give no path: left without routes (round 29). */
+    private static final Set<Long> NO_PATH = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
+    /**
+     * Whether a depot of ours is on the revision before this one and MTR found the paths of every one of its shares
+     * (the job's services each from a depot of their own).
+     */
+    private static boolean pathsFound(List<JsonObject> depots, RouteJob job) {
+        if (!offered.contains(revisedKey(job.depotId(), ROUTES_REVISION - 1)))
+            return false;
+        for (int r = 0; r < job.runs().size(); r++) {
+            JsonObject d = byId(depots, splitDepot(job.depotId(), r));
+            if (d == null || !d.has("lastGeneratedStatus")
+                    || !d.get("lastGeneratedStatus").getAsString().equals("SUCCESSFUL"))
+                return false;
+        }
+        return true;
+    }
+
+    /**
+     * Mends a service's platforms on MTR's own rails: the train's whole round (yard, each stop out, each stop back,
+     * yard) is walked hop by hop, and a platform the previous one doesn't reach is swapped for another platform of that
+     * station that it does (and that reaches the next stop, where one does). TRUE when every hop has a path, FALSE when
+     * one has none whatever the platform, null when it couldn't tell. The lists are changed in place.
+     */
+    private static Boolean repair(Map<?, ?> graph, List<JsonObject> platforms, Run run, List<JsonObject> out,
+            List<JsonObject> back, JsonObject siding) {
+        List<MtrServices.Call> calls = run.service().stops();
+        int n = out.size();
+        List<JsonObject> chain = new ArrayList<>(out);
+        chain.addAll(back);
+        List<JsonObject> was = new ArrayList<>(chain);
+        boolean unsure = false;
+        JsonObject prev = siding;
+        for (int k = 0; k < chain.size(); k++) {
+            if (k > 0 && was.get(k) == was.get(k - 1)) {
+                chain.set(k, chain.get(k - 1)); // the same platform both ways (it ends or turns back here)
+                continue;
+            }
+            int next = k + 1;
+            while (next < chain.size() && was.get(next) == was.get(k))
+                next++;
+            JsonObject after = next < chain.size() ? was.get(next) : siding;
+            Boolean ok = MtrPaths.reaches(graph, prev, chain.get(k));
+            if (ok == null)
+                unsure = true;
+            if (!Boolean.FALSE.equals(ok)) {
+                prev = chain.get(k);
+                continue;
+            }
+            var hub = calls.get(k < n ? k : n - 1 - (k - n)).hub();
+            List<JsonObject> others = inBox(platforms, new int[] { hub.minX(), hub.minZ(), hub.maxX(), hub.maxZ() });
+            double[] m = mid(was.get(k));
+            others.sort(java.util.Comparator.comparingDouble(p -> Math.abs(mid(p)[0] - m[0]) + Math.abs(mid(p)[1] - m[1])));
+            JsonObject pick = null, fallback = null;
+            for (JsonObject p : others) {
+                if (p == was.get(k) || !Boolean.TRUE.equals(MtrPaths.reaches(graph, prev, p)))
+                    continue;
+                if (fallback == null)
+                    fallback = p;
+                if (Boolean.TRUE.equals(MtrPaths.reaches(graph, p, after))) {
+                    pick = p;
+                    break;
+                }
+            }
+            if (pick == null)
+                pick = fallback;
+            if (pick == null)
+                return Boolean.FALSE;
+            CityWorldMod.LOGGER.info("CityWorld: {}: platform {} at the station by {},{} swapped for {} (MTR's rails "
+                    + "don't reach it)", run.label(), name(was.get(k)), hub.site().centreX(), hub.site().centreZ(), name(pick));
+            chain.set(k, pick);
+            prev = pick;
+        }
+        Boolean home = MtrPaths.reaches(graph, prev, siding);
+        if (Boolean.FALSE.equals(home))
+            return Boolean.FALSE;
+        for (int k = 0; k < n; k++)
+            out.set(k, chain.get(k));
+        for (int k = 0; k < back.size(); k++)
+            back.set(k, chain.get(n + k));
+        return unsure || home == null ? null : Boolean.TRUE;
+    }
+
+    /**
+     * Whether a depot's routes as MTR has them have a path from its yard round every stop and back (TRUE, FALSE, or
+     * null: can't tell).
+     */
+    private static Boolean possible(Map<?, ?> graph, JsonObject depot, List<JsonObject> routes,
+            List<JsonObject> platforms, List<JsonObject> sidings) {
+        JsonObject p1 = depot.getAsJsonObject("position1"), p2 = depot.getAsJsonObject("position2");
+        if (p1 == null || p2 == null)
+            return null;
+        List<JsonObject> yard = inBox(sidings, new int[] { (int) Math.min(p1.get("x").getAsLong(), p2.get("x").getAsLong()),
+                (int) Math.min(p1.get("z").getAsLong(), p2.get("z").getAsLong()),
+                (int) Math.max(p1.get("x").getAsLong(), p2.get("x").getAsLong()),
+                (int) Math.max(p1.get("z").getAsLong(), p2.get("z").getAsLong()) });
+        if (yard.isEmpty())
+            return null;
+        List<JsonObject> chain = new ArrayList<>();
+        chain.add(yard.get(0));
+        for (var rid : depot.getAsJsonArray("routeIds")) {
+            JsonObject route = byId(routes, rid.getAsLong());
+            if (route == null || !route.has("routePlatformData"))
+                return null;
+            for (var e : route.getAsJsonArray("routePlatformData")) {
+                JsonObject platform = byId(platforms, e.getAsJsonObject().get("platformId").getAsLong());
+                if (platform == null)
+                    return null;
+                chain.add(platform);
+            }
+        }
+        chain.add(yard.get(0));
+        boolean unsure = false;
+        for (int k = 1; k < chain.size(); k++) {
+            Boolean ok = MtrPaths.reaches(graph, chain.get(k - 1), chain.get(k));
+            if (Boolean.FALSE.equals(ok))
+                return Boolean.FALSE;
+            unsure |= ok == null;
+        }
+        return unsure ? null : Boolean.TRUE;
+    }
+
+    /** When a depot's route was first found to have no path on MTR's rails (this session). */
+    private static final Map<Long, Long> FAILING_SINCE = new java.util.concurrent.ConcurrentHashMap<>();
+    private static final long FAILING_FOR = 60_000;
+
+    /** Whether a depot's path has been missing a while (marking it missing now if it wasn't). */
+    private static boolean failingAwhile(long depotId) {
+        long now = System.currentTimeMillis();
+        return now - FAILING_SINCE.computeIfAbsent(depotId, k -> now) >= FAILING_FOR;
+    }
+
+    private static String name(JsonObject platform) {
+        return platform.has("name") ? platform.get("name").getAsString() : "?";
     }
 
     /** A service, its calls' station names (in call order) and its length along the track (blocks, one way). */
@@ -1434,8 +1580,8 @@ public final class MtrStations {
                             for (var r : depot.getAsJsonArray("routeIds"))
                                 ours |= r.getAsLong() == mine;
                         }
-                        if (!ours) {
-                            done.add(job); // routes of the player's own
+                        if (!ours || !REVISE_WORKING && pathsFound(depots, job)) {
+                            done.add(job); // routes of the player's own; or ours, whose paths MTR found: kept
                             continue;
                         }
                         if (revisions >= MAX_REVISIONS)
@@ -1476,6 +1622,28 @@ public final class MtrStations {
                     int[] from = new int[n + 1];
                     for (int r = 0; r <= n; r++)
                         from[r] = Math.round(r * yard.size() / (float) n);
+                    // every hop checked on MTR's own rails first (7.4 round 29), a platform MTR can't reach swapped for
+                    // one it can; a service with no path at all is left out rather than have MTR search for one
+                    boolean[] noPath = new boolean[n];
+                    Map<?, ?> graph = MtrPaths.graph(level);
+                    boolean later = false;
+                    if (graph != null)
+                        for (int r = 0; r < n; r++) {
+                            List<JsonObject> share = yard.subList(from[r], from[r + 1]);
+                            if (share.isEmpty())
+                                continue;
+                            Boolean ok = repair(graph, platforms, job.runs().get(r), outStops.get(r), backStops.get(r),
+                                    share.get(0));
+                            if (Boolean.FALSE.equals(ok)) {
+                                // track may still be on its way to MTR: only a hop missing a minute on is given up
+                                if (!RAILS.isEmpty() || !failingAwhile(splitDepot(job.depotId(), r)))
+                                    later = true;
+                                noPath[r] = true;
+                            } else
+                                FAILING_SINCE.remove(splitDepot(job.depotId(), r));
+                        }
+                    if (later)
+                        continue;
                     for (int r = 0; r < n; r++) {
                         Run run = job.runs().get(r);
                         List<JsonObject> share = yard.subList(from[r], from[r + 1]);
@@ -1498,6 +1666,14 @@ public final class MtrStations {
                             dep.add("position1", position(x0, Long.MIN_VALUE, z0));
                             dep.add("position2", position(x1, Long.MAX_VALUE, z1));
                         }
+                        if (noPath[r]) {
+                            dep.add("routeIds", new JsonArray());
+                            depotOut.add(dep);
+                            NO_PATH.add(depotId);
+                            CityWorldMod.LOGGER.warn("CityWorld: no path on MTR's rails for {}; left out", run.label());
+                            continue;
+                        }
+                        NO_PATH.remove(depotId);
                         boolean local = run.service().kind() == MtrServices.Kind.LOCAL;
                         boolean express = run.service().kind() == MtrServices.Kind.EXPRESS;
                         // from 7.4 round 28 an Intercity in a colour of its own too (MTR draws it hollow, by its
@@ -1717,6 +1893,8 @@ public final class MtrStations {
                 // CityWorld's own depots whose paths were not found: asked again once more track is in (see RETRIES)
                 List<Long> retry = new ArrayList<>();
                 int railsNow = railsSent.getOrDefault(dimension, 0);
+                Map<?, ?> retryGraph = null;
+                List<JsonObject> allRoutes = objects(have, "routes");
                 for (JsonObject depot : depots) {
                     long id = depot.get("id").getAsLong();
                     JsonArray routeIds = depot.has("routeIds") ? depot.getAsJsonArray("routeIds") : null;
@@ -1738,6 +1916,16 @@ public final class MtrStations {
                         CityWorldMod.LOGGER.warn("CityWorld: MTR finds no path for depot \"{}\" ({}); not asked again "
                                 + "(MTR's \"Refresh path\" on the depot still works)",
                                 depot.has("name") ? depot.get("name").getAsString() : id, status);
+                        continue;
+                    }
+                    if (retryGraph == null)
+                        retryGraph = MtrPaths.graph(level);
+                    if (retryGraph != null && Boolean.FALSE.equals(possible(retryGraph, depot, allRoutes, platforms, sidings))
+                            && failingAwhile(id)) {
+                        // its routes ask for a hop MTR's rails don't have: asking would only search the world again
+                        offered.add(gaveUpKey(id));
+                        CityWorldMod.LOGGER.warn("CityWorld: depot \"{}\" has a stop its track doesn't reach; its path "
+                                + "is not asked for again", depot.has("name") ? depot.get("name").getAsString() : id);
                         continue;
                     }
                     askedAt.put(id, railsNow);
@@ -1766,7 +1954,8 @@ public final class MtrStations {
                         offered.add(job.key());
                         offered.add(job.revised());
                         for (int r = 0; r < job.runs().size(); r++)
-                            retry.add(splitDepot(job.depotId(), r));
+                            if (!NO_PATH.contains(splitDepot(job.depotId(), r)))
+                                retry.add(splitDepot(job.depotId(), r));
                         for (Run run : job.runs())
                             names.append(names.length() == 0 ? "" : ", ").append(run.label());
                     }
