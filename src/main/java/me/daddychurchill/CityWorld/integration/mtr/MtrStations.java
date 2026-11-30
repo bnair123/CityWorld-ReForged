@@ -84,6 +84,25 @@ public final class MtrStations {
         long key() {
             return routeKey(depotId);
         }
+
+        /** Marked once its routes are as {@link #ROUTES_REVISION} makes them. */
+        long revised() {
+            return revisedKey(depotId);
+        }
+    }
+
+    /**
+     * CityWorld's railway routes are sent again, once, where MTR has them from before this revision (7.4 round 28:
+     * passing trains kept off the turn-back platforms, and the ICE expresses): the depot's routes and sidings are
+     * replaced, a few depots at a time ({@link #MAX_REVISIONS}), since each one's paths are worked out again.
+     */
+    private static final long ROUTES_REVISION = 28;
+    private static final int MAX_REVISIONS = 3;
+
+    private static long revisedKey(long depotId) {
+        long k = (routeKey(depotId) ^ ROUTES_REVISION * 0xC2B2AE3D27D4EB4FL) * 0x9E3779B97F4A7C15L;
+        k ^= k >>> 29;
+        return k == 0 ? 2 : k;
     }
 
     /** A service, its calls' station names (in call order) and its length along the track (blocks, one way). */
@@ -97,7 +116,7 @@ public final class MtrStations {
         }
 
         String label() {
-            return (service.kind() == MtrServices.Kind.LOCAL ? "Local" : "Intercity") + ": " + first() + " - " + last();
+            return (service.kind() == MtrServices.Kind.LOCAL ? "Local" : service.kind() == MtrServices.Kind.EXPRESS ? "ICE" : "Intercity") + ": " + first() + " - " + last();
         }
     }
 
@@ -319,7 +338,7 @@ public final class MtrStations {
     /** The trains: a Local is Class 377 (four or eight 17-block cars), an Intercity Class 802 (five or nine 25-block cars). */
     private static final String LOCAL_TRAIN = "class_377_southern", INTERCITY_TRAIN = "class_802_gwr";
     private static final double LOCAL_CAR = 17, INTERCITY_CAR = 25;
-    private static final int INTERCITY_COLOUR = 0xC62828;
+    private static final int INTERCITY_COLOUR = 0xC62828, EXPRESS_COLOUR = 0xB8860B;
     private static volatile Boolean loaded;
 
     // server thread only
@@ -357,8 +376,17 @@ public final class MtrStations {
     }
 
     private static void offer(ResourceKey<Level> dimension, String name, int minX, int minZ, int maxX, int maxZ) {
+        RAILWAY_STATIONS.add(idOf(dimension, minX, minZ, maxX, maxZ));
         offer(dimension, name, minX, minZ, maxX, maxZ, false);
     }
+
+    /**
+     * Railway stations' ids (every offer of one goes through the method above), and those looked at again this
+     * session: a railway station marked {@link #offered} without being made (before round 28, one lost under a metro
+     * station's zone) is offered once more each session, and made if MTR lacks it.
+     */
+    private static final Set<Long> RAILWAY_STATIONS = java.util.concurrent.ConcurrentHashMap.newKeySet(),
+            rechecked = java.util.concurrent.ConcurrentHashMap.newKeySet();
 
     /**
      * A station's depot (its stabling yard) as an MTR depot named "{@code <city>} Depot", and its line's routes queued
@@ -414,6 +442,19 @@ public final class MtrStations {
                                     me.daddychurchill.CityWorld.Support.PlaceNames.ofCity(context, service.first().site()),
                                     me.daddychurchill.CityWorld.Support.PlaceNames.ofCity(context, service.last().site()));
                     }
+                // the ICE expresses this depot is home to (7.4 round 28)
+                for (MtrServices.Service service : MtrServices.expresses(railways)) {
+                    if (!seen.add(service.id()))
+                        continue;
+                    MtrServices.Service run = oriented(railways, service);
+                    var homeOf = homeDepot(railways, run);
+                    if (homeOf == depot)
+                        home.add(run);
+                    else if (homeOf == null && unhomed.add(service.id()) && !stale())
+                        CityWorldMod.LOGGER.warn("CityWorld: no depot for the ICE {} - {}: it gets no trains",
+                                me.daddychurchill.CityWorld.Support.PlaceNames.ofCity(context, service.first().site()),
+                                me.daddychurchill.CityWorld.Support.PlaceNames.ofCity(context, service.last().site()));
+                }
                 List<Run> runs = new ArrayList<>();
                 // every rail these services and the way to the yard need: the routes are made once MTR has them all
                 // (a depot's path asked for before its track is in fails, and asking again stops every train)
@@ -742,6 +783,7 @@ public final class MtrStations {
         MtrPids.broken = false;
         ticks = 0;
         numbered.clear();
+        rechecked.clear();
         AREAS.clear();
         QUEUE.clear();
         RAILS.clear();
@@ -868,7 +910,7 @@ public final class MtrStations {
             List<Offer> later = new ArrayList<>();
             Offer o;
             while ((o = QUEUE.poll()) != null) {
-                if (offered.contains(o.id()))
+                if (offered.contains(o.id()) && !(RAILWAY_STATIONS.contains(o.id()) && rechecked.add(o.id())))
                     continue;
                 Long since = inFlight.get(o.dimension());
                 if (since != null && ticks - since < TIMEOUT_TICKS) {
@@ -1208,12 +1250,17 @@ public final class MtrStations {
                             (kind.equals("depots") ? depotAreas : areas).add(new long[] { Math.min(p1.get("x").getAsLong(), p2.get("x").getAsLong()),
                                     Math.min(p1.get("z").getAsLong(), p2.get("z").getAsLong()),
                                     Math.max(p1.get("x").getAsLong(), p2.get("x").getAsLong()),
-                                    Math.max(p1.get("z").getAsLong(), p2.get("z").getAsLong()) });
+                                    Math.max(p1.get("z").getAsLong(), p2.get("z").getAsLong()),
+                                    s.get("id").getAsLong() });
                     }
                 JsonArray stations = new JsonArray(), depots = new JsonArray();
                 List<Offer> sent = new ArrayList<>();
                 for (Offer o : offers) {
-                    if (ids.contains(o.id()) || covered(o.depot() ? depotAreas : areas, o.midX(), o.midZ())) {
+                    // a station inside one of ours (a railway station over a metro station's zone) is sent all the
+                    // same; one inside a player's own station is left to the player (7.4 round 28: nine of 34
+                    // railway stations were lost under metro and street stations)
+                    if (ids.contains(o.id()) || (o.depot() ? covered(depotAreas, o.midX(), o.midZ())
+                            : coveredByPlayers(areas, o.midX(), o.midZ()))) {
                         offered.add(o.id()); // there already: never ours to send again
                         continue;
                     }
@@ -1303,7 +1350,7 @@ public final class MtrStations {
     private static void routes(MinecraftServer server) throws Exception {
         Map<ResourceKey<Level>, List<RouteJob>> byDimension = new HashMap<>();
         for (RouteJob job : ROUTE_JOBS.values())
-            if (offered.contains(job.key()))
+            if (offered.contains(job.revised()))
                 ROUTE_JOBS.remove(job.depotId());
             else
                 byDimension.computeIfAbsent(job.dimension(), k -> new ArrayList<>()).add(job);
@@ -1372,13 +1419,29 @@ public final class MtrStations {
                     NUMBER_JOBS.remove(entry.getKey());
                     numbered.add(entry.getKey());
                 }
+                int revisions = 0;
+                Set<Long> revising = new HashSet<>();
                 for (RouteJob job : jobs) {
                     JsonObject depot = byId(depots, job.depotId());
                     if (depot == null)
                         continue; // not in MTR yet
                     if (depot.has("routeIds") && depot.getAsJsonArray("routeIds").size() > 0) {
-                        done.add(job); // routes of the player's own
-                        continue;
+                        // CityWorld's own from an earlier revision: sent again (a few a time); else the player's own
+                        boolean ours = offered.contains(job.key());
+                        if (ours) {
+                            long mine = routeId(job.depotId(), 1);
+                            ours = false;
+                            for (var r : depot.getAsJsonArray("routeIds"))
+                                ours |= r.getAsLong() == mine;
+                        }
+                        if (!ours) {
+                            done.add(job); // routes of the player's own
+                            continue;
+                        }
+                        if (revisions >= MAX_REVISIONS)
+                            continue; // next time
+                        revisions++;
+                        revising.add(job.depotId());
                     }
                     if (!offered.containsAll(job.rails()))
                         continue; // its track not all in MTR yet: next time
@@ -1436,10 +1499,15 @@ public final class MtrStations {
                             dep.add("position2", position(x1, Long.MAX_VALUE, z1));
                         }
                         boolean local = run.service().kind() == MtrServices.Kind.LOCAL;
-                        int colour = local ? COLOURS[(int) Math.floorMod(run.service().id(), (long) COLOURS.length)] : INTERCITY_COLOUR;
+                        boolean express = run.service().kind() == MtrServices.Kind.EXPRESS;
+                        // from 7.4 round 28 an Intercity in a colour of its own too (MTR draws it hollow, by its
+                        // type); the ICE all in one
+                        int colour = local ? COLOURS[(int) Math.floorMod(run.service().id(), (long) COLOURS.length)]
+                                : express ? EXPRESS_COLOUR
+                                : COLOURS[(int) Math.floorMod(run.service().id() >>> 11, (long) COLOURS.length)];
                         long there = routeId(depotId, 1), back = routeId(depotId, 2);
                         String type = local ? "NORMAL" : "HIGH_SPEED";
-                        String kind = local ? "Local" : "Intercity";
+                        String kind = local ? "Local" : express ? "ICE" : "Intercity";
                         // a number for boards and maps: L or IC and two digits from the service (the same both ways)
                         String number = MtrServices.routeNumber(run.service());
                         JsonObject thereRoute = routeJson(there, kind + ": " + run.first() + " - " + run.last(), colour, type, outStops.get(r));
@@ -1452,8 +1520,11 @@ public final class MtrStations {
                         ids.add(there);
                         ids.add(back);
                         dep.add("routeIds", ids);
-                        // a Local every headway, an Intercity every two
-                        int headway = job.headway() <= 0 ? 0 : local ? job.headway() : 2 * job.headway();
+                        // a Local every headway, an Intercity or ICE half as often (in MTR's steps, 200 s over a
+                        // whole number: half the Local's, rounded up, so a Local every 67 s gives an Intercity every
+                        // 100 s rather than 200)
+                        int headway = job.headway() <= 0 ? 0 : local ? job.headway()
+                                : Math.round(200f / Math.max(1, (frequencyFor(job.headway()) + 1) / 2));
                         JsonArray frequencies = new JsonArray();
                         for (int h = 0; h < 24; h++)
                             frequencies.add(frequencyFor(headway));
@@ -1477,8 +1548,10 @@ public final class MtrStations {
                     }
                     sent.add(job);
                 }
-                for (RouteJob job : done)
+                for (RouteJob job : done) {
                     offered.add(job.key());
+                    offered.add(job.revised());
+                }
                 // the metro: a loop from one depot, or each track a shuttle from its own
                 List<MetroJob> metroSent = new ArrayList<>();
                 for (MetroJob job : METRO_JOBS.values()) {
@@ -1521,7 +1594,7 @@ public final class MtrStations {
                     if (!ready)
                         continue; // not all in MTR yet: next time
                     String first = job.names().get(n - 1), last = job.names().get(0);
-                    int metroHeadway = job.headway() <= 0 ? 0 : Math.max(1, job.headway() / 2);
+                    int metroHeadway = job.headway() <= 0 ? 0 : job.headway(); // as often as a Local (round 28: 50 s, as before)
                     for (int t = 0; t < nd; t++) {
                         JsonObject dep = deps[t];
                         long depotId = job.depotIds()[t];
@@ -1691,6 +1764,7 @@ public final class MtrStations {
                     StringBuilder names = new StringBuilder();
                     for (RouteJob job : sent) {
                         offered.add(job.key());
+                        offered.add(job.revised());
                         for (int r = 0; r < job.runs().size(); r++)
                             retry.add(splitDepot(job.depotId(), r));
                         for (Run run : job.runs())
@@ -1719,6 +1793,22 @@ public final class MtrStations {
                     if (!sent.isEmpty() || !metroSent.isEmpty() || !cableSent.isEmpty())
                         CityWorldMod.LOGGER.info("CityWorld: MTR services from {} depot(s) in {}: {}", sent.size(),
                                 dimension.location(), names);
+                    // a depot sent again: its trains taken off first, so the new timetable starts them from the yard
+                    List<Long> clear = new ArrayList<>();
+                    for (RouteJob job : sent)
+                        if (revising.contains(job.depotId()))
+                            for (int r = 0; r < 8; r++)
+                                clear.add(splitDepot(job.depotId(), r));
+                    if (!clear.isEmpty())
+                        try {
+                            CityWorldMod.LOGGER.info("CityWorld: {} depot(s) given this version's routes; their trains "
+                                    + "start again from the yard", revising.size());
+                            api.send(api.clearByDepotIds, server, level,
+                                    api.newDepotIds(clear.stream().mapToLong(Long::longValue).toArray()), cleared -> {
+                                    });
+                        } catch (Throwable t) {
+                            CityWorldMod.LOGGER.warn("CityWorld: could not ask MTR to clear depots: {}", t.toString());
+                        }
                     if (!retry.isEmpty())
                         generate(server, level, retry);
                 });
@@ -1854,7 +1944,9 @@ public final class MtrStations {
             }
             if (!onSide.isEmpty()) {
                 onSide.sort(java.util.Comparator.comparingDouble(p -> Math.abs(hub.across(mid(p)[0], mid(p)[1]))));
-                return onSide.get(rank % onSide.size());
+                // a train passing through keeps off the innermost where the side has another (7.4 round 28): that one
+                // is the turn back, where trains ending here wait to reverse, and one passing through queued behind them
+                return onSide.size() > 1 ? onSide.get(1 + rank % (onSide.size() - 1)) : onSide.get(0);
             }
         }
         JsonObject best = null;
@@ -1936,6 +2028,14 @@ public final class MtrStations {
             list.add(car);
         }
         return list;
+    }
+
+    /** Whether a station's middle lies in a station CityWorld did not make (its id is none of {@link #offered}). */
+    private static boolean coveredByPlayers(List<long[]> areas, int x, int z) {
+        for (long[] a : areas)
+            if (x >= a[0] && x <= a[2] && z >= a[1] && z <= a[3] && !offered.contains(a[4]))
+                return true;
+        return false;
     }
 
     private static boolean covered(List<long[]> areas, int x, int z) {

@@ -271,18 +271,83 @@ public final class Railways {
     }
     private final ConcurrentHashMap<Long, java.util.Optional<Hub>> hubs = new ConcurrentHashMap<>();
 
-    private final boolean services2;
+    private final boolean services2, hub;
 
     public Railways(CitySites sites, Highways highways, CityWorldSettingsData.Railways settings) {
-        this(sites, highways, settings, false);
+        this(sites, highways, settings, false, false);
     }
 
     public Railways(CitySites sites, Highways highways, CityWorldSettingsData.Railways settings, boolean services2) {
+        this(sites, highways, settings, services2, false);
+    }
+
+    public Railways(CitySites sites, Highways highways, CityWorldSettingsData.Railways settings, boolean services2,
+            boolean hub) {
         this.sites = sites;
         this.highways = highways;
         this.settings = settings;
         this.seaLevel = sites.seaLevel();
         this.services2 = services2;
+        this.hub = hub;
+    }
+
+    /**
+     * Whether ICE expresses run through a central station (7.4 round 28; {@code hubReach} not 0): any world with round
+     * 24's services, since they change no station or depot, only what MTR is given ({@link #centralCity},
+     * {@code MtrServices.expresses}).
+     */
+    public boolean hubExpress() {
+        return services2 && settings.hubReach() > 0;
+    }
+
+    /**
+     * Whether the central station is built for them too (a world made with round 28 on, by its stamp): wider, and no
+     * Local cut there. That moves stations and depots, so an older world, whose may be built already, keeps its own.
+     */
+    public boolean hubStation() {
+        return hub && hubExpress();
+    }
+
+    /** The central station has up to this many platform pairs (others {@link #MAX_PAIRS}). */
+    static final int HUB_PAIRS = 6;
+
+    /** The cells round the world's origin the central city is chosen from (this many each way). */
+    private static final int HUB_CELLS = 2;
+
+    private volatile java.util.Optional<CitySites.Site> central;
+
+    /**
+     * The central city: of the cities with lines in the cells round the world's origin, the biggest (then the
+     * nearest the origin, then by key); null where there is none or {@link #hubExpress} is off. From the sites and the
+     * highways' pairs alone, so every thread gets the same.
+     */
+    public CitySites.Site centralCity() {
+        if (!hubExpress())
+            return null;
+        var known = central;
+        if (known == null) {
+            CitySites.Site best = null;
+            for (int cx = -HUB_CELLS; cx < HUB_CELLS; cx++)
+                for (int cz = -HUB_CELLS; cz < HUB_CELLS; cz++) {
+                    CitySites.Site s = highways.site(cx, cz);
+                    if (s == null || highways.linkedTo(cx, cz).isEmpty())
+                        continue;
+                    if (best == null || s.radius() > best.radius() || s.radius() == best.radius()
+                            && (Math.hypot(s.centreX(), s.centreZ()) < Math.hypot(best.centreX(), best.centreZ())
+                                    || Math.hypot(s.centreX(), s.centreZ()) == Math.hypot(best.centreX(), best.centreZ())
+                                            && key(s) < key(best)))
+                        best = s;
+                }
+            known = java.util.Optional.ofNullable(best);
+            central = known;
+        }
+        return known.orElse(null);
+    }
+
+    /** Whether this is the central city ({@link #centralCity}). */
+    public boolean isCentral(CitySites.Site site) {
+        CitySites.Site c = centralCity();
+        return c != null && site != null && key(c) == key(site);
     }
 
     /**
@@ -670,7 +735,9 @@ public final class Railways {
             count[e > 0 ? 0 : 1] = here.size();
         }
         // a platform for every city a line runs to; the fan from the platforms down to the trunk, longer for more of them
-        int pairs = Math.max(1, Math.min(MAX_PAIRS, n));
+        // the central station: two pairs more (its ICE expresses run through it), up to HUB_PAIRS
+        boolean centre = hubStation() && isCentral(site);
+        int pairs = Math.max(1, Math.min(centre ? HUB_PAIRS : MAX_PAIRS, n + (centre ? 2 : 0)));
         int fan = (int) Math.ceil(Math.max(FAN_MIN, PAIR_SPACING * (pairs - 1) + 16) / 16.0) * 16;
         int trunkPlus = count[0] == 0 ? 0 : JUNCTION_LEAD + (count[0] - 1) * JUNCTION_SPACING + TRUNK_TAIL;
         int trunkMinus = count[1] == 0 ? 0 : JUNCTION_LEAD + (count[1] - 1) * JUNCTION_SPACING + TRUNK_TAIL;
@@ -900,7 +967,10 @@ public final class Railways {
             if (contains(a, c))
                 return 0;
             double body = DEPOT_LENGTH / 2.0 + DEPOT_LEAD;
-            double da = Math.max(0, Math.abs(a) - body), dc = Math.max(0, Math.max(inner - 0.5 - c, c - outer()));
+            // across: past the outer wall where it is along the lead (it narrows there), else past the body's; before
+            // 7.4 round 28 the body's alone, so the ground beside a lead read as inside, every block of it a wall post
+            double r = reachAt(a);
+            double da = Math.max(0, Math.abs(a) - body), dc = Math.max(0, Math.max(inner - 0.5 - c, c - (r >= 0 ? r : outer())));
             return Math.hypot(da, dc);
         }
 

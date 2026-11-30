@@ -181,7 +181,7 @@ public class CityWorldChunkGenerator extends ChunkGenerator {
      * The stamp a world made now carries ({@link #madeWith}): 73, for 7.3. The first stamp was a bare 7 (7.0 to
      * 7.2); from 7.3 it is major x 10 + minor, so every later one sorts after it.
      */
-    public static final int MADE_WITH = 76;
+    public static final int MADE_WITH = 77;
 
     /** The first stamp with deep oceans and highways (7.0). */
     public static final int MADE_WITH_OCEANS = 7;
@@ -201,6 +201,12 @@ public class CityWorldChunkGenerator extends ChunkGenerator {
      * the services MTR was already given.
      */
     public static final int MADE_WITH_SERVICES_2 = 76;
+
+    /**
+     * The first stamp with a central station and its ICE expresses ({@code Railways.hubExpress}; 7.4 round 28): the
+     * central city's station is wider, so an older world, whose station may be built already, has none.
+     */
+    public static final int MADE_WITH_HUB = 77;
 
     /**
      * The world's stamp: the CityWorld version it was created with (the world presets and the Customize screen
@@ -788,7 +794,8 @@ public class CityWorldChunkGenerator extends ChunkGenerator {
                     var rails = citiesConfig().railways();
                     railways = highways != null && rails.enabledFor(madeWith() >= MADE_WITH_SMOOTH_HIGHWAYS)
                             && !Boolean.getBoolean("cityworld.railways.off") ? new Railways(citySites, highways, rails,
-                                    madeWith() >= MADE_WITH_SERVICES_2 || Boolean.getBoolean("cityworld.services2")) : null;
+                                    madeWith() >= MADE_WITH_SERVICES_2 || Boolean.getBoolean("cityworld.services2"),
+                                    madeWith() >= MADE_WITH_HUB || Boolean.getBoolean("cityworld.hub")) : null;
                     // a cable car up a big mountain beside a city: with the railways (a 7.4 world), or asked for
                     // (a world made before 7.4's metro has none: an explored city would get half a cable car)
                     cableCars = railways != null && (madeWith() >= MADE_WITH_METRO || Boolean.getBoolean("cityworld.cablecars.on"))

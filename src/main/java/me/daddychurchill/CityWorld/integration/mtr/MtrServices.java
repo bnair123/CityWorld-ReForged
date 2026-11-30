@@ -25,6 +25,9 @@ import me.daddychurchill.CityWorld.worldgen.Railways;
  * every station, and into {@link Kind#INTERCITY} services of up to {@link #INTERCITY_LINES} lines, calling only at their
  * ends, the big cities and where they turn back. Every rule reads the plan alone, so any thread planning any chunk, in
  * any order, gets the same services.
+ * <p>
+ * From 7.4's round 28 ({@code Railways.hubExpress}) a third kind runs over the same lines: {@link Kind#EXPRESS}
+ * ("ICE"), through the central station out to the big cities round it ({@link #expresses}).
  */
 public final class MtrServices {
     private MtrServices() {
@@ -34,7 +37,12 @@ public final class MtrServices {
         /** Calls everywhere ("Local", the stopping train). */
         LOCAL,
         /** Calls at its ends, the big cities and where it turns back ("Intercity"). */
-        INTERCITY
+        INTERCITY,
+        /**
+         * Runs through the central station, out to a big city each way, calling only there, at its ends and at the big
+         * cities ("ICE"); never found by {@link #serviceOn}, only by {@link #expresses}.
+         */
+        EXPRESS
     }
 
     /**
@@ -84,7 +92,12 @@ public final class MtrServices {
      * two digits from its id, the same both ways.
      */
     public static String routeNumber(Service service) {
-        return (service.kind() == Kind.LOCAL ? "L" : "IC") + (10 + Math.floorMod(service.id() >>> 7, 90L));
+        String kind = switch (service.kind()) {
+            case LOCAL -> "L";
+            case INTERCITY -> "IC";
+            case EXPRESS -> "ICE";
+        };
+        return kind + (10 + Math.floorMod(service.id() >>> 7, 90L));
     }
 
     /** A stopping service runs over about this many lines (a stroke is cut evenly). */
@@ -228,6 +241,8 @@ public final class MtrServices {
      * fewer than three stations, or everywhere (that stretch has only its stopping trains).
      */
     public static Service serviceOn(Railways rw, CitySites.Site a, CitySites.Site b, Kind kind) {
+        if (kind == Kind.EXPRESS)
+            return null;
         List<CitySites.Site> sites = stroke(rw, a, b);
         int n = sites.size() - 1; // lines
         if (n < 1)
@@ -256,6 +271,16 @@ public final class MtrServices {
                         break;
                     }
             }
+        if (rw.hubStation())
+            // never a cut at the central station: every Local there runs through it, so changing there to an ICE
+            // never waits on a train turning back
+            for (int p = 1; p < k; p++)
+                if (rw.isCentral(sites.get(cut[p])))
+                    for (int c : new int[] { cut[p] + 1, cut[p] - 1 })
+                        if (c > cut[p - 1] && c < cut[p + 1]) {
+                            cut[p] = c;
+                            break;
+                        }
         int from = 0, to = n;
         for (int p = 0; p < k; p++)
             if (at >= cut[p] && at < cut[p + 1]) {
@@ -302,8 +327,252 @@ public final class MtrServices {
                 if (s != null)
                     found.putIfAbsent(s.id(), s);
             }
+        for (Service s : expresses(rw))
+            found.putIfAbsent(s.id(), s);
         List<Service> list = new ArrayList<>(found.values());
         list.sort(java.util.Comparator.comparingLong(Service::id));
         return list;
+    }
+
+    /** Every service that calls at a city (its lines' services of each kind, and the ICE expresses), each once. */
+    public static List<Service> servicesAt(Railways rw, CitySites.Site site) {
+        Map<Long, Service> found = new LinkedHashMap<>();
+        for (CitySites.Site partner : rw.partnersOf(site))
+            for (Kind kind : Kind.values()) {
+                Service s = serviceOn(rw, site, partner, kind);
+                if (s != null)
+                    found.putIfAbsent(s.id(), s);
+            }
+        for (Service s : expresses(rw))
+            for (Call c : s.calls())
+                if (Railways.key(c.hub().site()) == Railways.key(site))
+                    found.putIfAbsent(s.id(), s);
+        return new ArrayList<>(found.values());
+    }
+
+    // --- the ICE expresses through the central station ---------------------------------------------------------
+
+    /** An express branch runs over at most this many lines from the central station. */
+    static final int EXPRESS_LINES = 24;
+    /** The most branches out of each end of the central station. */
+    static final int EXPRESS_BRANCHES = 4;
+    /**
+     * A branch goes no further than this times the straight distance to its big city (city to city along its way):
+     * through-only ways in a grid of lines can wind round half the map. Measured on BrandestNewestDay's seed: without it
+     * an ICE ran 51 000 blocks to get 13 000.
+     */
+    static final double EXPRESS_DETOUR = 1.4;
+    /** Two branches are joined through the centre only when they leave it at least this opposite (a cosine). */
+    static final double EXPRESS_OPPOSITE = -0.3;
+
+    private static final Map<Railways, List<Service>> EXPRESSES = Collections.synchronizedMap(new WeakHashMap<>());
+
+    /**
+     * The ICE expresses (7.4 round 28, {@code Railways.hubExpress}): from each end of the central station
+     * ({@code Railways.centralCity}) the fewest-lines way to every city within {@code hubReach} blocks of it, never
+     * reversing (a train arriving by one end of a station leaves by the other); the big cities on it the furthest out
+     * along each way are its branches (the farthest {@link #EXPRESS_BRANCHES} each end). Each branch out of one end is
+     * joined to the straightest one out of the other (each used once first, then again where one end has more), so an
+     * express runs through the central station rather than ending there; it calls at its ends, the central station
+     * and the big cities. Where the central station is a terminus (every line from one end) they end there. Once a
+     * world, from the plan alone.
+     */
+    public static List<Service> expresses(Railways rw) {
+        if (!rw.hubExpress())
+            return List.of();
+        List<Service> known = EXPRESSES.get(rw);
+        if (known != null)
+            return known;
+        List<Service> made = List.copyOf(planExpresses(rw));
+        EXPRESSES.put(rw, made);
+        return made;
+    }
+
+    private static List<Service> planExpresses(Railways rw) {
+        CitySites.Site centre = rw.centralCity();
+        Railways.Hub ch = centre == null ? null : rw.hubOf(centre);
+        if (ch == null)
+            return List.of();
+        int reach = rw.settings().hubReach();
+        Map<Integer, List<List<CitySites.Site>>> branches = new HashMap<>();
+        for (int end : new int[] { 1, -1 }) {
+            Map<Long, CitySites.Site> parent = new HashMap<>();
+            Map<Long, Integer> arrived = new HashMap<>(), depth = new HashMap<>();
+            List<CitySites.Site> order = new ArrayList<>();
+            java.util.ArrayDeque<CitySites.Site> queue = new java.util.ArrayDeque<>();
+            for (CitySites.Site p : sorted(rw.partnersOf(centre))) {
+                Railways.Attach at = ch.attach().get(Railways.key(p));
+                if (at == null || at.end() != end && !ch.terminus())
+                    continue;
+                visit(rw, centre, p, centre, reach, 1, parent, arrived, depth, order, queue);
+            }
+            while (!queue.isEmpty()) {
+                CitySites.Site s = queue.poll();
+                int d = depth.get(Railways.key(s));
+                if (d >= EXPRESS_LINES)
+                    continue;
+                Railways.Hub hs = rw.hubOf(s);
+                int in = arrived.get(Railways.key(s));
+                for (CitySites.Site q : sorted(rw.partnersOf(s))) {
+                    Railways.Attach at = hs.attach().get(Railways.key(q));
+                    if (at == null || at.end() != -in)
+                        continue; // through only
+                    visit(rw, centre, q, s, reach, d + 1, parent, arrived, depth, order, queue);
+                }
+            }
+            // the big cities reached without much of a detour; of those, the furthest out along each way (none has
+            // another beyond it)
+            Set<Long> fit = new HashSet<>();
+            for (CitySites.Site s : order)
+                if (big(rw, rw.hubOf(s)) && length(centre, way(centre, s, parent))
+                        <= EXPRESS_DETOUR * Math.hypot(s.centreX() - centre.centreX(), s.centreZ() - centre.centreZ()))
+                    fit.add(Railways.key(s));
+            Set<Long> beyond = new HashSet<>();
+            for (int i = order.size() - 1; i >= 0; i--) {
+                CitySites.Site s = order.get(i);
+                if (beyond.contains(Railways.key(s)) || fit.contains(Railways.key(s))) {
+                    CitySites.Site up = parent.get(Railways.key(s));
+                    if (up != null && Railways.key(up) != Railways.key(centre))
+                        beyond.add(Railways.key(up));
+                }
+            }
+            List<List<CitySites.Site>> ways = new ArrayList<>();
+            for (CitySites.Site s : order)
+                if (fit.contains(Railways.key(s)) && !beyond.contains(Railways.key(s)))
+                    ways.add(way(centre, s, parent));
+            ways.sort(java.util.Comparator.comparingDouble((List<CitySites.Site> w) -> -Math.hypot(
+                    last(w).centreX() - centre.centreX(), last(w).centreZ() - centre.centreZ()))
+                    .thenComparingLong(w -> Railways.key(last(w))));
+            branches.put(end, new ArrayList<>(ways.subList(0, Math.min(EXPRESS_BRANCHES, ways.size()))));
+            if (ch.terminus())
+                break;
+        }
+        List<List<CitySites.Site>> plus = branches.getOrDefault(1, List.of()), minus = branches.getOrDefault(-1, List.of());
+        Map<Long, Service> made = new LinkedHashMap<>();
+        // the straightest pairs first, each branch once; then a branch left over with its straightest partner again
+        record Pair(int p, int m, double dot) {
+        }
+        List<Pair> pairs = new ArrayList<>();
+        for (int i = 0; i < plus.size(); i++)
+            for (int j = 0; j < minus.size(); j++)
+                if (disjoint(plus.get(i), minus.get(j))
+                        && dot(centre, last(plus.get(i)), last(minus.get(j))) <= EXPRESS_OPPOSITE)
+                    pairs.add(new Pair(i, j, dot(centre, last(plus.get(i)), last(minus.get(j)))));
+        pairs.sort(java.util.Comparator.comparingDouble(Pair::dot).thenComparingInt(Pair::p).thenComparingInt(Pair::m));
+        Set<Integer> usedP = new HashSet<>(), usedM = new HashSet<>();
+        for (Pair p : pairs)
+            if (!usedP.contains(p.p()) && !usedM.contains(p.m())) {
+                usedP.add(p.p());
+                usedM.add(p.m());
+                add(rw, made, minus.get(p.m()), centre, plus.get(p.p()));
+            }
+        for (Pair p : pairs)
+            if (!usedP.contains(p.p()) || !usedM.contains(p.m())) {
+                usedP.add(p.p());
+                usedM.add(p.m());
+                add(rw, made, minus.get(p.m()), centre, plus.get(p.p()));
+            }
+        // a branch with no partner (a terminus, or nothing out of the other end): it ends at the central station
+        for (int i = 0; i < plus.size(); i++)
+            if (!usedP.contains(i))
+                add(rw, made, List.of(), centre, plus.get(i));
+        for (int j = 0; j < minus.size(); j++)
+            if (!usedM.contains(j))
+                add(rw, made, minus.get(j), centre, List.of());
+        return new ArrayList<>(made.values());
+    }
+
+    private static void visit(Railways rw, CitySites.Site centre, CitySites.Site q, CitySites.Site from, int reach,
+            int d, Map<Long, CitySites.Site> parent, Map<Long, Integer> arrived, Map<Long, Integer> depth,
+            List<CitySites.Site> order, java.util.ArrayDeque<CitySites.Site> queue) {
+        long k = Railways.key(q);
+        if (k == Railways.key(centre) || parent.containsKey(k)
+                || Math.hypot(q.centreX() - centre.centreX(), q.centreZ() - centre.centreZ()) > reach)
+            return;
+        Railways.Hub hq = rw.hubOf(q);
+        if (hq == null || rw.lineBetween(from, q) == null)
+            return;
+        Railways.Attach back = hq.attach().get(Railways.key(from));
+        if (back == null)
+            return;
+        parent.put(k, from);
+        arrived.put(k, back.end());
+        depth.put(k, d);
+        order.add(q);
+        queue.add(q);
+    }
+
+    /** The cities from the centre (not included) out to {@code s}, along the search's tree. */
+    private static List<CitySites.Site> way(CitySites.Site centre, CitySites.Site s, Map<Long, CitySites.Site> parent) {
+        List<CitySites.Site> way = new ArrayList<>();
+        for (CitySites.Site at = s; at != null && Railways.key(at) != Railways.key(centre); at = parent.get(Railways.key(at)))
+            way.add(0, at);
+        return way;
+    }
+
+    /** City centre to city centre from the centre along a way. */
+    private static double length(CitySites.Site centre, List<CitySites.Site> way) {
+        double l = 0;
+        CitySites.Site at = centre;
+        for (CitySites.Site s : way) {
+            l += Math.hypot(s.centreX() - at.centreX(), s.centreZ() - at.centreZ());
+            at = s;
+        }
+        return l;
+    }
+
+    private static List<CitySites.Site> sorted(List<CitySites.Site> sites) {
+        List<CitySites.Site> s = new ArrayList<>(sites);
+        s.sort(java.util.Comparator.comparingLong(Railways::key));
+        return s;
+    }
+
+    private static CitySites.Site last(List<CitySites.Site> way) {
+        return way.get(way.size() - 1);
+    }
+
+    private static boolean disjoint(List<CitySites.Site> a, List<CitySites.Site> b) {
+        Set<Long> keys = new HashSet<>();
+        for (CitySites.Site s : a)
+            keys.add(Railways.key(s));
+        for (CitySites.Site s : b)
+            if (keys.contains(Railways.key(s)))
+                return false;
+        return true;
+    }
+
+    /** -1 for two cities dead opposite each other across the centre, 1 for the same way. */
+    private static double dot(CitySites.Site c, CitySites.Site a, CitySites.Site b) {
+        double[] ba = bearing(c, a), bb = bearing(c, b);
+        return ba[0] * bb[0] + ba[1] * bb[1];
+    }
+
+    /** The express from the far end of {@code in} (toward the centre), through the centre, out along {@code out}. */
+    private static void add(Railways rw, Map<Long, Service> made, List<CitySites.Site> in, CitySites.Site centre,
+            List<CitySites.Site> out) {
+        List<CitySites.Site> sites = new ArrayList<>();
+        for (int i = in.size() - 1; i >= 0; i--)
+            sites.add(in.get(i));
+        sites.add(centre);
+        sites.addAll(out);
+        if (sites.size() < 2)
+            return;
+        if (Railways.key(sites.get(0)) > Railways.key(sites.get(sites.size() - 1)))
+            Collections.reverse(sites);
+        List<Call> calls = new ArrayList<>();
+        int n = sites.size() - 1;
+        for (int i = 0; i <= n; i++) {
+            Railways.Hub hub = rw.hubOf(sites.get(i));
+            if (hub == null)
+                return;
+            int a = i == 0 ? 0 : endTo(hub, sites.get(i - 1)), b = i == n ? 0 : endTo(hub, sites.get(i + 1));
+            boolean stop = i == 0 || i == n || rw.isCentral(hub.site()) || (a != 0 && a == b) || big(rw, hub);
+            calls.add(new Call(hub, a, b, stop));
+        }
+        long id = 0x5357_4943L ^ (Kind.EXPRESS.ordinal() + 1) * 0x9E3779B97F4A7C15L;
+        for (Call c : calls)
+            id = mix(id ^ Railways.key(c.hub().site()));
+        long key = id == 0 ? 1 : id;
+        made.putIfAbsent(key, new Service(Kind.EXPRESS, Collections.unmodifiableList(calls), key));
     }
 }

@@ -634,20 +634,23 @@ public record CityWorldSettingsData(
      * {@code platformHeight}: a station platform's height over the bed: 0 (the default) is by the mods installed, 1 with
      * MTR (its own: a platform block in the rail's layer) and 2 without, which suits a Create train, whose bogey lifts
      * its floor. Its edge is 1.5 blocks from the track's centre, as MTR lays it. {@code headway}: with MTR, seconds
-     * between a Local's trains (a metro's run twice as often, an Intercity's half as often; MTR rounds each to its own
+     * between a Local's trains (a metro's as often, an Intercity's or ICE's half as often; MTR rounds each to its own
      * steps: 200 s divided by a whole number); 0 is one train per service. {@code capTrains}: with MTR, a railway
      * service may have out only the trains its timetable needs (from its length and stops, and half as many again),
      * not 20 (16 for an Intercity): MTR sends another train whenever one runs late, and on shared track that fills the
      * line until nothing moves. {@code fareZone}: with MTR, the width in blocks of its fare zones, rings round the
      * world's origin (a station's zone is 1 at the origin and one more every ring out); 0 leaves every station in
-     * zone 0 (the default: untried in game).
+     * zone 0 (the default: untried in game). {@code hubReach}: with MTR, "ICE" expresses run through the central
+     * station (the biggest city near the world's origin) to the big cities within this many blocks of it, calling
+     * only at big cities; 0 for none. In a world made with 7.4's round 28 on, that station also gets two more
+     * platform pairs (up to six) and no Local ends there.
      */
     public record Railways(java.util.Optional<Boolean> enabled, int tracks, double grade, int curveRadius, int smoothing,
             int fillMax, int clearance, int tunnel, int stationLength, int platformHeight, java.util.Optional<Boolean> metro,
-            int headway, Trains trains, boolean capTrains, int fareZone) {
+            int headway, Trains trains, boolean capTrains, int fareZone, int hubReach) {
 
         public static final Railways DEFAULT = new Railways(java.util.Optional.empty(), 2, 0.025, 32, 6, 10, 6, 10, 96, 0,
-                java.util.Optional.empty(), 100, Trains.DEFAULT, true, 0);
+                java.util.Optional.empty(), 50, Trains.DEFAULT, true, 0, 12000);
 
         public static final Codec<Railways> CODEC = RecordCodecBuilder.create(i -> i.group(
                 Codec.BOOL.optionalFieldOf("enabled").forGetter(Railways::enabled),
@@ -661,10 +664,11 @@ public record CityWorldSettingsData(
                 Codec.intRange(32, 256).optionalFieldOf("stationLength", 96).forGetter(Railways::stationLength),
                 Codec.intRange(0, 3).optionalFieldOf("platformHeight", 0).forGetter(Railways::platformHeight),
                 Codec.BOOL.optionalFieldOf("metro").forGetter(Railways::metro),
-                Codec.intRange(0, 1800).optionalFieldOf("headway", 100).forGetter(Railways::headway),
+                Codec.intRange(0, 1800).optionalFieldOf("headway", 50).forGetter(Railways::headway),
                 Trains.CODEC.optionalFieldOf("trains", Trains.DEFAULT).forGetter(Railways::trains),
                 Codec.BOOL.optionalFieldOf("capTrains", true).forGetter(Railways::capTrains),
-                Codec.intRange(0, 100000).optionalFieldOf("fareZone", 0).forGetter(Railways::fareZone)
+                Codec.intRange(0, 100000).optionalFieldOf("fareZone", 0).forGetter(Railways::fareZone),
+                Codec.intRange(0, 100000).optionalFieldOf("hubReach", 12000).forGetter(Railways::hubReach)
         ).apply(i, Railways::new));
 
         /** A platform's height over the bed: the setting, else 1 with MTR installed and 2 without. */
