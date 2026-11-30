@@ -383,6 +383,7 @@ public final class MtrStations {
     private static void queueRoutes(ResourceKey<Level> dimension, me.daddychurchill.CityWorld.CityWorldGenerator context, me.daddychurchill.CityWorld.worldgen.Railways railways, me.daddychurchill.CityWorld.worldgen.Railways.Depot depot) {
         int[] box = depot.box();
         long id = asDepot(idOf(dimension, box[0], box[1], box[2], box[3]));
+        fareZone = railways.settings().fareZone();
         if (ROUTE_JOBS.containsKey(id) || !planned.add(id))
             return;
         plan(() -> {
@@ -533,6 +534,11 @@ public final class MtrStations {
     public static me.daddychurchill.CityWorld.worldgen.Railways.Depot homeDepot(me.daddychurchill.CityWorld.worldgen.Railways railways, MtrServices.Service service) {
         Home home = home(railways, service);
         return home == null ? null : home.depot();
+    }
+
+    /** Whether a service has a depot, so trains (for the Navigator's journeys). */
+    public static boolean runs(me.daddychurchill.CityWorld.worldgen.Railways railways, MtrServices.Service service) {
+        return home(railways, oriented(railways, service)) != null;
     }
 
     /** For the probe: a service's depot (its box's corner) and how far it lies, run from the better end; "none". */
@@ -788,6 +794,7 @@ public final class MtrStations {
                     if (railways == null)
                         continue;
                     var context = spot.gen().getContext(spot.level());
+                    fareZone = railways.settings().fareZone();
                     for (var hub : railways.hubsTouching(spot.x() - NEAR, spot.z() - NEAR, spot.x() + NEAR, spot.z() + NEAR)) {
                         String name = me.daddychurchill.CityWorld.Support.PlaceNames.ofCity(context, hub.site());
                         offer(spot.level().dimension(), name, hub.minX(), hub.minZ(), hub.maxX(), hub.maxZ());
@@ -1434,7 +1441,7 @@ public final class MtrStations {
                         String type = local ? "NORMAL" : "HIGH_SPEED";
                         String kind = local ? "Local" : "Intercity";
                         // a number for boards and maps: L or IC and two digits from the service (the same both ways)
-                        String number = (local ? "L" : "IC") + (10 + Math.floorMod(run.service().id() >>> 7, 90L));
+                        String number = MtrServices.routeNumber(run.service());
                         JsonObject thereRoute = routeJson(there, kind + ": " + run.first() + " - " + run.last(), colour, type, outStops.get(r));
                         JsonObject backRoute = routeJson(back, kind + ": " + run.last() + " - " + run.first(), colour, type, backStops.get(r));
                         thereRoute.addProperty("routeNumber", number);
@@ -1937,6 +1944,9 @@ public final class MtrStations {
         return false;
     }
 
+    /** The world's {@code cities.railways.fareZone}, from the last railway settings seen (one CityWorld world a server). */
+    private static volatile int fareZone = me.daddychurchill.CityWorld.worldgen.CityWorldSettingsData.Railways.DEFAULT.fareZone();
+
     /** One station in MTR's own JSON (keys read from a serialized MTR 4.1 station). */
     private static JsonObject stationJson(Offer o) {
         JsonObject s = new JsonObject();
@@ -1946,7 +1956,10 @@ public final class MtrStations {
         s.addProperty("color", COLOURS[Math.floorMod(o.name().hashCode(), COLOURS.length)]);
         s.add("position1", position(o.minX(), Long.MIN_VALUE, o.minZ()));
         s.add("position2", position(o.maxX(), Long.MAX_VALUE, o.maxZ()));
-        s.addProperty("zone1", 0);
+        // fare zones: rings round the world's origin (cities.railways.fareZone blocks wide; 0 for none)
+        int ring = fareZone;
+        s.addProperty("zone1", ring <= 0 ? 0 : 1 + (long) (Math.hypot((o.minX() + o.maxX()) / 2.0,
+                (o.minZ() + o.maxZ()) / 2.0) / ring));
         s.addProperty("zone2", 0);
         s.addProperty("zone3", 0);
         s.add("exits", new JsonArray());

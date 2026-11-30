@@ -79,6 +79,14 @@ public final class MtrServices {
         return new Service(service.kind(), Collections.unmodifiableList(calls), service.id());
     }
 
+    /**
+     * A service's number, as MTR's boards and maps show it and the Navigator says it: L (Local) or IC (Intercity) and
+     * two digits from its id, the same both ways.
+     */
+    public static String routeNumber(Service service) {
+        return (service.kind() == Kind.LOCAL ? "L" : "IC") + (10 + Math.floorMod(service.id() >>> 7, 90L));
+    }
+
     /** A stopping service runs over about this many lines (a stroke is cut evenly). */
     static final int LOCAL_LINES = 5;
     /** An Intercity runs over at most this many. */
