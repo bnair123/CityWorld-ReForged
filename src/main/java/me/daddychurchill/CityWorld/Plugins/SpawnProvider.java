@@ -475,9 +475,22 @@ public class SpawnProvider extends Provider {
             if (ensureSpace)
                 blocks.clearBlocks(x, y, y + 2, z);
 
-            placeEntity(generator, odds, at, entity, workerProfession, zoo);
+            try {
+                placeEntity(generator, odds, at, entity, workerProfession, zoo);
+            } catch (RuntimeException e) {
+                // a mob that can't be made here is left out, never the chunk with it: an entity is built on the
+                // real level, and one whose constructor or spawn setup draws on the level's own random fails off
+                // the server thread under C2ME ("ThreadLocalRandom accessed from a different thread"); the chunk
+                // then never generated and the server waited for it for ever (BypassCity, 7.4 round 32c)
+                if (SKIPPED.add(String.valueOf(entity.getType())))
+                    me.daddychurchill.CityWorld.CityWorldMod.LOGGER.warn("CityWorld: a {} could not be placed while "
+                            + "generating, so it is left out (shown once per kind): {}", entity.getType(), e.toString());
+            }
         }
     }
+
+    /** The kinds of mob already reported as left out (see {@link #spawnEntity}). */
+    private static final java.util.Set<String> SKIPPED = java.util.concurrent.ConcurrentHashMap.newKeySet();
 
     /**
      * The group data a zombie (any kind: villager, husk, drowned, piglin) is finalised with here: the baby roll
