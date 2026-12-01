@@ -10,7 +10,7 @@ copy	car-neoforge-1.21.1-1.0.46.jar
 copy	cc-tweaked-1.21.1-forge-1.122.0.jar
 copy	ccredstonelinkbridge-neoforge-1.1.0.jar
 disabled	Chunky-NeoForge-1.4.23.jar.disabled
-replace	cityworld-7.4-dev-round33+mc1.21.1.jar
+replace	cityworld-7.4-dev-round34b+mc1.21.1.jar
 copy	cityworld-biome-palettes-1.0.0.jar
 copy	cityworld_nav-0.2.0-dev-round15+mc1.21.1.jar
 copy	cityworld_zoo-1.0.0+mc1.21.1.jar
