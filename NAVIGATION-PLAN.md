@@ -1194,6 +1194,38 @@ that turns back partway; faster turn-back pockets.** bnair: "Do 1 and 2 and we s
     platforms P8/P1 with L25. This is confirmed and not fixed.
   - Station layouts to dev-test, from `docs/station-layouts/`: 03 (centre island) and 04 (turning loop).
 
+**Station kits: the Grand Terminal hall at the central station (2026-12-01, mc1.21.1 `f610dd6e`, merged in `2d9c5d94`;
+Arcadia `cityworld-7.4-dev-round34b`).** bnair: "start small"; it is the first step towards a Fhirdiad hub built from
+modules.
+- *What:* `worldgen/HubKit`, opt-in with `transit.hubKit` (or `-Dcityworld.hubKit`). The central station's brick
+  building, forecourt and old footbridge give way to a kit's entrance hall (on the city side, its floor at street
+  level) and a covered footbridge of repeated bays over all 14 tracks, 6 blocks clear over the rails, with a flight
+  of stairs to each of the 8 platforms. Only the drawing changes: no track, platform, road or MTR route.
+- *Where the kit lives:* `config/cityworld/stations/grand-terminal/` (kit.properties and two third-party schematics).
+  It is never in the repo or the jar.
+- *Refused, with a log line:* a hall over city ground, a highway or a railway line, and stations whose platforms do
+  not suit. The station then keeps its own building.
+- *Metro:* the city's metro stairwell, planned in the old forecourt, now comes up inside the hall; it was kept so the
+  metro plan does not change. Mushrooms and other decoration on the hall are cleared after decoration.
+- *Checked (hall session's probe, `-Dcityworld.probe=hubkit`):*
+  - every hall block (25,012) and bridge block (2,670, 23 bays) placed;
+  - nothing on any track under the bridge;
+  - a walk with no jumps from the street to every platform.
+
+  After the merge: self-test PASS (232, plan hashes unchanged, kit off) and exit/halt check 0 on 871 classes
+  (control 2).
+- *In Arcadia:*
+  - the `arcadia-icng` preset sets `"transit": { "hubKit": "grand-terminal" }`, so new worlds made with it get the
+    hall (the old preset is kept in scratch);
+  - the kit folder is copied to Arcadia's `config/cityworld/stations/`;
+  - the City world is unchanged (its setting is fixed at creation, and its central station is built).
+- *Not yet:*
+  - a train run under the bridge in MTR;
+  - terminus stations;
+  - more than one kit per world;
+  - a landing schematic (the stairs are blocks for now);
+  - Fhirdiad itself.
+
 **Known, left for later** (each is a planning change or rare):
 - A railway candidate can reach past the `touching` pad box, which would leave gaps in its trackbed.
 - A planning failure in `line()`/`planned()` is re-planned by every chunk.

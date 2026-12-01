@@ -163,6 +163,34 @@ Every container in a schematic gets a loot table when it is placed:
 A datapack can also change what is inside a building without a new schematic: swap blocks and hang item frames
 with a [schematic fit-out](Building-Palettes#schematic-fit-outs). See [Loot Tables](Loot-Tables) for the tables.
 
+## Station kits
+
+The central station of a world with railways can take its entrance hall and footbridge from your own schematics, as a
+*station kit*: a folder under `config/cityworld/stations/<kit>/` holding a `kit.properties` and the schematics it
+names (`.schem`, `.litematic` or `.nbt`). Name the folder in the world setting `transit.hubKit` (see
+[Configuration](CurseForge-Configuration)). A kit has three parts:
+
+- **Entrance:** one schematic for the hall, its local +z facing the tracks. `entrance.rear` is the point just past its
+  rear wall, on its floor (local x,y,z); it is placed at the station's edge, with the floor at street level.
+- **Bay:** one schematic repeated along its local x across every track, its deck on layer `bay.floor`. It sits 6 blocks
+  clear over the rails. `bridge.cap` closes its ends; `bay.lamp` and `bay.lampEvery` hang a lamp every few bays.
+- **Landings:** a flight of stairs down to each platform, built from `landing.stair` and `landing.fill` blocks.
+
+```
+entrance=my-hall.schem
+entrance.rear=53,0,41
+bay=my-bridge-bay.schem
+bay.floor=0
+bay.lamp=2,3,2,minecraft:lantern[hanging=true]
+bay.lampEvery=2
+landing.stair=minecraft:polished_blackstone_brick_stairs
+landing.fill=minecraft:polished_blackstone_bricks
+bridge.cap=minecraft:glass
+```
+
+A hall too deep for the gap between the station and the city is refused (`HubKit: ... does NOT fit` in the log), and
+the station keeps its own building. Only through stations take a kit.
+
 ## Commands
 
 - `/cityschem list` lists every schematic, bundled and yours. `/cityschem <name>` pastes one with its corner at your
