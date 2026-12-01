@@ -12,6 +12,7 @@ python -I cli.py baseline  --save "$SAVE" --api http://localhost:8888 [--dump ..
 python -I cli.py scenarios --save "$SAVE" --api http://localhost:8888 --scenarios scenarios/bypasscity-2026-12-01.json --out out
 python -I cli.py clockface --save "$SAVE" --api http://localhost:8888 --out out [--cycles 120,200,240]
 python -I cli.py series    <data dir>/game --out out           # summarise a collector run
+python -I cli.py sweep     <data dir>/game --out out           # classify the N1 headway steps
 python -I cli.py telemetry .../logs --out out                  # per-element numbers from MtrTelemetry's JSONL
 python -I cli.py collect   --api game=http://localhost:8888 --dump game=.../cityworld-mtr-trains.txt --minutes 120 --out <data dir>
 ```
@@ -29,7 +30,42 @@ python -I cli.py collect   --api game=http://localhost:8888 --dump game=.../city
 | `baseline.json` | Calibration (coefficients, median error). Journey mean over the stations with a Local service. For planned rates (and running rates when `--dump` is given): turns per minute by station, utilisation, binding element, system factor, and loads on every pocket, section, platform, merge and depot, with the share each service contributes. |
 | `scenarios.json` | One row per scenario: journey mean and change, unreachable pairs, turns by station that changed, binding element, system factor. |
 | `clockface.json` | Candidate nodes, node-to-node runs, and for each cycle *T* the fit share, chance share and mean miss. |
+| `sweep.json` | N1 verdicts and evidence per step, with the shortest stable Local headway and the next observed failure at higher load. |
 | `<data dir>/<label>/` | Collector output: `departures/*.json.gz` (every tick), `routes/*.json.gz` (every 10 min), `dumps/*.txt` (when the dump changed), and `series.jsonl` (one line per tick). |
+
+## N1 sweep acceptance
+
+Run from `scripts/mtrnet` with the collector and the step ledger from the same run. The ledger defaults to
+`<data dir>/n1-steps.jsonl` and contains one JSON object per step with `headway` (nominal Local seconds), `frequency`,
+`start_wall_ms` and `end_wall_ms` (Unix epoch milliseconds). Interpret the collector's local timestamps in the time
+zone where it ran. Supply a logs directory or all rotated telemetry files from the same run to check delivered calls.
+
+```bash
+python -I cli.py sweep <data dir>/game --steps <data dir>/n1-steps.jsonl --telemetry <logs> --out out
+python -I cli.py sweep <data dir>/game --whole --warmup 0 --out out
+```
+
+The defaults skip 10 minutes of warm-up and analyse the following two five-minute windows. Each window needs
+three dumps, at most a 150-second dump gap including the analysis boundaries, and two lateness readings per
+route. Adjust with `--warmup`, `--window`, `--min-dumps` and `--max-gap`. The held count and biggest queue by train
+count are fitted over both windows. Growth above `--slope` (0.1 trains/min) or a rise in a route's window median
+lateness above `--lateness` (10 s) fails the screen. Dump lateness takes priority, with the collector's departure
+deviations as a fallback for sparse routes.
+
+With telemetry, the report compares arrival events against the schedule at each route and platform over both
+windows, with a one-train tolerance. N1 Local and IC/ICE rates use the production frequency policy. Other rates
+come from the median scheduled departures per day in the collector samples, divided across the route's
+directions when the route snapshot lists them. The snapshot identifies expected calls even where zero trains
+arrived. With no snapshot, the report uses observed platforms and can still detect a whole scheduled route
+with no calls. It reports the longest total holds by next platform, the busiest turn-back rails and the
+station with the most cumulative holding time. If station holds are unavailable, the station with the largest
+sum of dump queue counts across samples is the binding-station estimate.
+
+Thin or gapped evidence makes a step inconclusive. Without telemetry a step can pass the dump and lateness
+screens with call delivery unverified. The bracket gives the closest observed unstable headway shorter than
+the shortest stable one, since shortening headway increases load. The report also flags reversals in that
+order and conflicting runs at the same headway. `--whole` checks a collector run with unknown nominal and
+realized headway, so it contributes no result to the system metric.
 
 ## Scenario ops
 
@@ -55,6 +91,7 @@ A scenario file holds `{"scenarios": [{"name", "ops": [...]}]}`. The ops are app
 | `journeys.py` | Journey planner and scenarios. |
 | `clockface.py` | Clock-face fit. |
 | `collect.py` | Collector. |
+| `sweep.py` | N1 step acceptance, delivery and bottleneck diagnostics, and the system headway metric. |
 | `telemetry.py` | Reads `cityworld-mtr-telemetry*.jsonl` (`-Dcityworld.mtrTelemetry=<ticks>`). It gives platform occupation and headway, hop run-time spread, turn-back rails (reverses a minute, gaps, time either side of the reverse), holds by next platform, and depot runs a minute. |
 | `msgpack_lite.py` | Minimal MessagePack decoder. |
 

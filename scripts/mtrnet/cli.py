@@ -3,6 +3,7 @@
   python cli.py baseline  --save <world>/mtr/minecraft/overworld --api http://localhost:8888 [--dump logs/cityworld-mtr-trains.txt]
   python cli.py scenarios --save ... --api ... --scenarios scenarios/bypasscity-2026-12-01.json
   python cli.py clockface --save ... --api ...
+  python -I cli.py sweep <data>/<label> [--steps <data>/n1-steps.jsonl | --whole] [--telemetry <logs>]
   python cli.py collect   --api game=http://localhost:8888 --dump game=<logs>/cityworld-mtr-trains.txt --minutes 120
 
 --api takes a base URL or a saved stations-and-routes JSON file. Reports go to --out (default ./mtrnet-out) as JSON,
@@ -180,6 +181,38 @@ def cmd_series(a):
         print('  %-7s median deviation %6.1f s, worst tick %6.1f s' % (n, v['median_of_medians_s'], v['worst_s']))
 
 
+def cmd_sweep(a):
+    import sweep
+
+    report = sweep.analyse(a)
+    for step in report['steps']:
+        label = f"{step['headway']:g} s Local" if step['headway'] is not None else 'whole run'
+        held, queue = step['held']['slope_per_min'], step['longest_queue']['slope_per_min']
+        print(f"{label}: {step['verdict']} ({'/'.join(map(str, step['dumps_by_window']))} dumps by window)")
+        if held is not None and queue is not None:
+            print(f'  held slope {held:+.2f}, longest queue slope {queue:+.2f} trains/min')
+        for reason in step['reasons']:
+            print(f'  {reason}')
+        if step['binding_station']:
+            print(f"  binding station: {step['binding_station']} ({step['binding_source']})")
+    system = report['system']
+    shortest = system['shortest_stable_headway_s']
+    if shortest is not None:
+        print(f'shortest stable Local headway: {shortest:g} s')
+        bracket = system['next_unstable_at_higher_load_s']
+        if bracket is not None:
+            print(f'  first unstable headway at higher load: {bracket:g} s')
+        else:
+            print('  no unstable point at a higher load')
+    elif not a.whole:
+        print('no stable Local headway observed')
+    if system['non_monotone']:
+        print('non-monotone result: an unstable step had a longer headway than a stable step')
+    if system['mixed_verdict_headways_s']:
+        print('mixed verdicts at the same headway:', ', '.join(map(str, system['mixed_verdict_headways_s'])))
+    _write(a.out, 'sweep.json', report)
+
+
 def cmd_telemetry(a):
     import telemetry
     meta, events, samples = telemetry.read(a.files)
@@ -225,6 +258,19 @@ def main(argv=None):
     sp = sub.add_parser('series', help='summarise a collector run folder (<data dir>/<label>)')
     sp.add_argument('run')
     sp.add_argument('--out', default='mtrnet-out')
+    sp = sub.add_parser('sweep', help='classify N1 headway steps from a collector run and optional telemetry')
+    sp.add_argument('run', help='collector run folder (<data dir>/<label>)')
+    mode = sp.add_mutually_exclusive_group()
+    mode.add_argument('--steps', help='step ledger (default <data dir>/n1-steps.jsonl)')
+    mode.add_argument('--whole', action='store_true', help='treat the collector span as one step with unknown headway')
+    sp.add_argument('--telemetry', nargs='+', metavar='PATH', help='telemetry JSONL files or logs directories')
+    sp.add_argument('--warmup', type=float, default=10, metavar='MIN', help='minutes to skip per step (default 10)')
+    sp.add_argument('--window', type=float, default=5, metavar='MIN', help='minutes per window (default 5)')
+    sp.add_argument('--slope', type=float, default=0.1, help='growth tolerance in trains/min (default 0.1)')
+    sp.add_argument('--lateness', type=float, default=10, metavar='SEC', help='lateness growth tolerance (default 10 s)')
+    sp.add_argument('--min-dumps', type=int, default=3, help='minimum dumps per window (default 3)')
+    sp.add_argument('--max-gap', type=float, default=150, metavar='SEC', help='largest allowed dump gap (default 150 s)')
+    sp.add_argument('--out', default='mtrnet-out')
     sp = sub.add_parser('telemetry', help='per-element measurements from cityworld-mtr-telemetry*.jsonl files or a logs folder')
     sp.add_argument('files', nargs='+')
     sp.add_argument('--out', default='mtrnet-out')
@@ -236,6 +282,13 @@ def main(argv=None):
     sp.add_argument('--every', type=int, default=60)
     sp.add_argument('--routes-every', type=int, default=600)
     a = p.parse_args(argv)
+    if a.cmd == 'sweep':
+        try:
+            cmd_sweep(a)
+        except (OSError, ValueError, KeyError, TypeError) as error:
+            sp = sub.choices['sweep']
+            sp.error(str(error))
+        return
     {'baseline': cmd_baseline, 'scenarios': cmd_scenarios, 'clockface': cmd_clockface, 'series': cmd_series,
      'telemetry': cmd_telemetry, 'collect': cmd_collect}[a.cmd](a)
 
