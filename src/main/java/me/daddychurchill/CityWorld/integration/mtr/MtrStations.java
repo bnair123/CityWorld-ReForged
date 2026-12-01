@@ -2101,8 +2101,16 @@ public final class MtrStations {
                                 + (depot.has("lastGeneratedStatus") ? depot.get("lastGeneratedStatus").getAsString() : "?") + ")");
                     JsonArray routeIds = depot.has("routeIds") ? depot.getAsJsonArray("routeIds") : null;
                     String status = depot.has("lastGeneratedStatus") ? depot.get("lastGeneratedStatus").getAsString() : "";
+                    // NONE: never worked out. Asked this session, MTR is still at it; otherwise its search was lost
+                    // (the game stopped mid-search: BypassCity, 7.4 round 32c) and it is asked once more now
+                    boolean neverRun = status.equals("NONE") && !askedAt.containsKey(id);
+                    // a depot never answered was never found wanting: round 32d gave some up unasked (Silverham)
+                    if (neverRun && offered.remove(gaveUpKey(id)))
+                        CityWorldMod.LOGGER.info("CityWorld: depot \"{}\" was given up on before its path was ever "
+                                + "worked out; asked again", depot.has("name") ? depot.get("name").getAsString() : id);
                     if (routeIds == null || routeIds.size() == 0 || routeIds.get(0).getAsLong() != routeId(id, 1)
-                            || status.equals("SUCCESSFUL") || status.equals("NONE") || offered.contains(gaveUpKey(id)))
+                            || status.equals("SUCCESSFUL") || status.equals("NONE") && !neverRun
+                            || offered.contains(gaveUpKey(id)))
                         continue;
                     if (!RAILS.isEmpty()) {
                         railsSince.add(dimension); // track still waiting to go: look again once it is in
@@ -2111,20 +2119,23 @@ public final class MtrStations {
                     // asked this session and not yet again: once more whatever (MTR may have been asked before it
                     // had the routes); otherwise only with new track, or the same search fails the same way
                     boolean second = askedAt.containsKey(id) && !RETRIES.containsKey(id);
-                    if (!second && askedAt.getOrDefault(id, 0) == railsNow)
+                    if (!neverRun && !second && askedAt.getOrDefault(id, 0) == railsNow)
                         continue;
-                    if (RETRIES.merge(id, 1, Integer::sum) > MAX_RETRIES) {
+                    JsonObject q1 = depot.getAsJsonObject("position1"), q2 = depot.getAsJsonObject("position2");
+                    if (q1 == null || q2 == null || !playerNear(level,
+                            (int) ((q1.get("x").getAsLong() + q2.get("x").getAsLong()) / 2),
+                            (int) ((q1.get("z").getAsLong() + q2.get("z").getAsLong()) / 2)))
+                        continue; // asked again once a player comes near
+                    // counted only when it is really asked, and only once MTR has answered: a depot no player is
+                    // near isn't asked, and one never worked out has failed nothing (7.4 round 32d gave up on such
+                    // depots without asking them once)
+                    if (!neverRun && RETRIES.merge(id, 1, Integer::sum) > MAX_RETRIES) {
                         offered.add(gaveUpKey(id));
                         CityWorldMod.LOGGER.warn("CityWorld: MTR finds no path for depot \"{}\" ({}); not asked again "
                                 + "(MTR's \"Refresh path\" on the depot still works)",
                                 depot.has("name") ? depot.get("name").getAsString() : id, status);
                         continue;
                     }
-                    JsonObject q1 = depot.getAsJsonObject("position1"), q2 = depot.getAsJsonObject("position2");
-                    if (q1 == null || q2 == null || !playerNear(level,
-                            (int) ((q1.get("x").getAsLong() + q2.get("x").getAsLong()) / 2),
-                            (int) ((q1.get("z").getAsLong() + q2.get("z").getAsLong()) / 2)))
-                        continue; // asked again once a player comes near
                     if (retryGraph == null)
                         retryGraph = MtrPaths.graph(level);
                     if (retryGraph != null && Boolean.FALSE.equals(possible(retryGraph, depot, allRoutes, platforms, sidings))
