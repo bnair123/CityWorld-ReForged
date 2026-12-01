@@ -141,6 +141,9 @@ public final class CityWorldCommands {
                                         .executes(ctx -> say(ctx, me.daddychurchill.CityWorld.integration.mtr.MtrStations.stopBuild())))
                                 .then(Commands.argument("radius", IntegerArgumentType.integer(256, 30000))
                                         .executes(CityWorldCommands::startBuild)))
+                        .then(Commands.literal("caps")
+                                .executes(ctx -> say(ctx, me.daddychurchill.CityWorld.integration.mtr.MtrStations
+                                        .capacityReport(ctx.getSource().getLevel()))))
                         // a headway for every depot now (0: the world's own)
                         .then(Commands.literal("headway")
                                 .executes(ctx -> say(ctx, "Headway: " + (me.daddychurchill.CityWorld.integration.mtr.MtrStations.headwayOverride() == 0

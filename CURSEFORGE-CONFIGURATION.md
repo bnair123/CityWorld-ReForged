@@ -293,6 +293,16 @@ a region.
 | `buildOutsideRadius` | `false` | `true` = build the ring **outside** the radius instead of the disc inside it. |
 | `minInbetweenChunkDistanceOfCities` | `0` | `>0` tiles cities on a grid this many chunks apart (SPARSE uses 100). |
 
+### `cities.transit.capacity`
+
+| Setting | Default | Effect |
+|---|---|---|
+| `pocketTurnsPerMinute` | `0` | Turns per minute allowed on each shared reversal rail. Set to `2.8` for the measured BypassCity pocket profile. Zero disables the cap. |
+| `fleetLimit` | `false` | Limits each depot to the departure frequency its siding fleet can cover. |
+| `metroHeadway` | `0` | Metro headway in seconds, rounded to MTR's frequency steps. Zero follows the Local timetable. |
+
+Both caps have a minimum frequency of 1 (200 seconds). The server reports any pocket demand that remains above budget at that floor. Use `/cityworld trains caps` to see the last calculation.
+
 ### `naming` — your own villager, street and place names
 
 Each list is empty by default (= keep the built-in hundreds). List your own to **replace** a list, or

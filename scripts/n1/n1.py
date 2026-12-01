@@ -12,6 +12,7 @@ import re
 import runpy
 import shutil
 import socket
+import struct
 import subprocess
 import sys
 import time
@@ -35,6 +36,13 @@ COLLECTOR = ROOT / "scripts/mtrnet/cli.py"
 TREES = ("config", "defaultconfigs", "tacz", "resourcepacks")
 DEFAULT_HEADWAYS = (67, 50, 40, 33, 29)
 WORLD_SEED = -8455314940522461491
+CAPACITY = "cities.transit.capacity."
+SETTING_TAGS = {
+    CAPACITY + "pocketTurnsPerMinute": (6, ">d"),
+    CAPACITY + "fleetLimit": (1, ">b"),
+    CAPACITY + "metroHeadway": (3, ">i"),
+}
+OVERWORLD_SETTINGS = ("Data", "WorldGenSettings", "dimensions", "minecraft:overworld", "generator", "settings")
 SERVER_PROPERTIES = f"""level-name=BypassCity
 level-type=cityworld:city
 online-mode=false
@@ -58,6 +66,60 @@ def digest(path):
         return hashlib.file_digest(file, "sha256").hexdigest()
 
 
+def read_nbt():
+    return runpy.run_path(str(ROOT / "scripts/region_dump.py"))["read_nbt"]
+
+
+def setting(arg):
+    key, sep, value = arg.partition("=")
+    try:
+        if not sep or key not in SETTING_TAGS:
+            raise ValueError("unsupported setting")
+        value = json.loads(value)
+        tag, _ = SETTING_TAGS[key]
+        valid = (type(value) is bool if tag == 1
+                 else type(value) is int and 0 <= value <= 2_147_483_647 if tag == 3
+                 else type(value) in (int, float) and 0 <= value and math.isfinite(value))
+        if not valid:
+            raise ValueError("value is outside the setting's range")
+        return key, value
+    except (ValueError, OverflowError) as error:
+        raise argparse.ArgumentTypeError(f"{arg}: {error}") from error
+
+
+def patch_settings(raw, settings):
+    """Splice only the requested named tags, preserving every other NBT byte."""
+    decode = read_nbt()
+    for key, value in settings.items():
+        spans = {}
+        decode(io.BytesIO(raw), lambda path, tag, start, end: spans.__setitem__(path, (tag, start, end)))
+        if spans.get(OVERWORLD_SETTINGS, (0,))[0] != 10:
+            raise RuntimeError("BypassCity overworld has no inline CityWorld generator settings")
+        path = OVERWORLD_SETTINGS + tuple(key.split("."))
+        tag, fmt = SETTING_TAGS[key]
+
+        def named(kind, name, payload):
+            name = name.encode("ascii")
+            return struct.pack(">BH", kind, len(name)) + name + payload
+
+        payload = named(tag, path[-1], struct.pack(fmt, value))
+        if path in spans:
+            old_tag, start, end = spans[path]
+            if old_tag == 10:
+                raise RuntimeError(f"Expected a scalar NBT tag at {key}")
+        else:
+            parent = path[:-1]
+            while parent not in spans:
+                payload = named(10, parent[-1], payload + b"\0")
+                parent = parent[:-1]
+            parent_tag, _, parent_end = spans[parent]
+            if parent_tag != 10:
+                raise RuntimeError(f"Expected an NBT compound at {'.'.join(parent)}")
+            start = end = parent_end - 1  # insert immediately before TAG_End
+        raw = raw[:start] + payload + raw[end:]
+    return raw
+
+
 def snapshot_stamp():
     try:
         lock = (WORLD / "session.lock").read_bytes()
@@ -66,8 +128,7 @@ def snapshot_stamp():
     except FileNotFoundError:
         lock = None
     level = (WORLD / "level.dat").read_bytes()
-    read_nbt = runpy.run_path(str(ROOT / "scripts/region_dump.py"))["read_nbt"]
-    nbt = read_nbt(io.BytesIO(gzip.decompress(level)))
+    nbt = read_nbt()(io.BytesIO(gzip.decompress(level)))
     data = nbt["Data"]
     if data["LevelName"] != "BypassCity" or data["WorldGenSettings"]["seed"] != WORLD_SEED:
         raise RuntimeError("Source save does not match the BypassCity name and seed")
@@ -104,7 +165,12 @@ def setup(run, args):
     print(f"  Mod source: {ARCADIA / 'mods'}")
     for name, action in entries.items():
         print(f"    {action:8} {name}")
-    print(f"  Build: {ROOT / 'gradlew'} --no-daemon --max-workers=2 build; copy CityWorld jar -> mods/")
+    if args.jar:
+        print(f"  CityWorld jar: {Path(args.jar).resolve()} -> mods/")
+    else:
+        print(f"  Build: {ROOT / 'gradlew'} --no-daemon --max-workers=2 build; copy CityWorld jar -> mods/")
+    for key, value in args.setting.items():
+        print(f"  Clone level.dat: {key}={json.dumps(value)}")
     print(f"  Install: {INSTALLER} --installServer -> {run}")
     print(f"  Write server.properties (BypassCity, cityworld:city, offline, 127.0.0.1:{GAME_PORT}, no RCON)")
     print(f"  Set config/mtr.json server.webserverPort={WEB_PORT}; disable Create Track Map")
@@ -148,6 +214,15 @@ def setup(run, args):
         copy_tree(ARCADIA / tree, run / tree)
     if snapshot_stamp() != stamp or digest(run / "BypassCity/level.dat") != stamp[1]:
         raise RuntimeError("Source save changed during copying. Use a fresh --run-id with Arcadia closed.")
+    level_dat = run / "BypassCity/level.dat"
+    if args.setting:
+        if level_dat.resolve() != level_dat:
+            raise RuntimeError("Clone level.dat resolves outside the expected path")
+        patched = patch_settings(gzip.decompress(level_dat.read_bytes()), args.setting)
+        temporary = level_dat.with_suffix(".dat.n1-new")
+        with temporary.open("xb") as file:
+            file.write(gzip.compress(patched))
+        temporary.replace(level_dat)
     (run / "mods").mkdir(exist_ok=True)
     for name, action in entries.items():
         if action == "copy":
@@ -169,8 +244,8 @@ def setup(run, args):
         f"-Xms1G\n-Xmx{args.heap}\n-Dcityworld.mtrTelemetry=10\n"
         "-Xlog:gc*:file=logs/n1-gc.log:time,uptime,level,tags:filecount=4,filesize=16M\n", encoding="ascii")
     (run / "eula.txt").write_text("eula=true\n", encoding="ascii")
-    manifest = {"world_source": str(WORLD), "level_dat_sha256": stamp[1],
-                "neoforge": NEO, "mods": {p.name: digest(p) for p in sorted((run / "mods").glob("*.jar"))}}
+    manifest = {"world_source": str(WORLD), "level_dat_sha256": digest(level_dat),
+                "source_level_dat_sha256": stamp[1], "settings": args.setting, "neoforge": NEO, "mods": {p.name: digest(p) for p in sorted((run / "mods").glob("*.jar"))}}
     (run / ".n1-clone.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
 
 
@@ -236,6 +311,8 @@ def sweep(run, args, steps):
         return
 
     manifest = json.loads((run / ".n1-clone.json").read_text(encoding="utf-8"))
+    settings = manifest.get("settings", {})
+    right_sized = bool(settings.get(CAPACITY + "fleetLimit") or settings.get(CAPACITY + "pocketTurnsPerMinute"))
     safe_world = world.resolve() == world and (world / "level.dat").resolve() == world / "level.dat"
     if (not safe_world or not (world / "mtr/minecraft/overworld/depots").is_dir()
             or digest(world / "level.dat") != manifest["level_dat_sha256"]):
@@ -314,8 +391,8 @@ def sweep(run, args, steps):
                             time.sleep(max(0, min(1, deadline - time.monotonic())))
                         check()
                     finally:
-                        step_log.write(json.dumps(dict(headway=headway, frequency=rate, start_wall_ms=start,
-                                                       end_wall_ms=time.time_ns() // 1_000_000)) + "\n")
+                        step_log.write(json.dumps(dict(headway=headway, frequency=rate, right_sized=right_sized,
+                                                       start_wall_ms=start, end_wall_ms=time.time_ns() // 1_000_000)) + "\n")
                         step_log.flush()
             print("All headway steps finished")
         finally:
@@ -343,9 +420,12 @@ def main():
     parser.add_argument("--startup-timeout", type=int, default=1200, help="seconds to Minecraft Done")
     parser.add_argument("--command-timeout", type=int, default=180, help="seconds for MTR readiness or reset")
     parser.add_argument("--jar", help="use this CityWorld jar instead of building the checkout")
+    parser.add_argument("--setting", action="append", default=[], type=setting,
+                        metavar="PATH=VALUE", help="set a cities.transit.capacity value on a fresh clone (repeatable)")
     parser.add_argument("--every", type=int, default=30, help="collector poll seconds")
     parser.add_argument("--stop", action="store_true", help="request graceful shutdown of this run from another shell")
     args = parser.parse_args()
+    args.setting = dict(args.setting)
     if not re.fullmatch(r"n1(?:-[a-zA-Z0-9_-]+)?", args.run_id):
         parser.error("--run-id must be n1 or start with n1- and contain only letters, digits, underscores and hyphens")
     if not re.fullmatch(r"[1-9]\d*G", args.heap):
@@ -359,6 +439,8 @@ def main():
     run = ROOT / "run" / args.run_id
     if run.resolve() != run:
         parser.error(f"run directory must stay inside the checkout: {run}")
+    if args.setting and ((run / ".n1-clone.json").is_file() or args.stop):
+        parser.error("--setting requires a fresh clone and cannot be combined with --stop")
     if args.stop:
         if args.action != "run" or args.dry_run or not (run / "server.pid").is_file():
             parser.error("--stop requires a running N1 server with the same --run-id")

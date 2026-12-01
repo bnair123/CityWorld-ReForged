@@ -1,3 +1,4 @@
+import sweep
 import gzip
 import json
 from pathlib import Path
@@ -43,6 +44,11 @@ def compare(routes, depots, arrivals=(), raw=None, summary=None, step=STEP):
 
 
 class DeliveryTests(unittest.TestCase):
+    def test_right_sized_steps_require_a_published_timetable(self):
+        entry = {"name": "L25"}
+        self.assertEqual(sweep.policy_rate({"frequency": 3}, entry), 0.9)
+        self.assertIsNone(sweep.policy_rate({"frequency": 3, "right_sized": True}, entry))
+
     def test_timetable_counts_slots_by_route_id_with_summary_fallback(self):
         rows = [
             {'time': '2026-12-01 21:00:00', 'departures': {'L1': {'departures_per_day': 800}}},

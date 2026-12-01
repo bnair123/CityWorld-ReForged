@@ -316,6 +316,10 @@ public class CityWorldChunkGenerator extends ChunkGenerator {
         return (twin != null ? twin : this).resolvedSettings().cities();
     }
 
+    public CityWorldSettingsData.TransitCapacity transitCapacity() {
+        return citiesConfig().transit().capacity();
+    }
+
     public boolean isVanillaTerrain() {
         return vanillaTerrain();
     }

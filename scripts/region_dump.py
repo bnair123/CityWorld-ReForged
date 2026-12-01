@@ -11,7 +11,8 @@ Prints, per y, a grid with z down the rows and x across the columns, using a leg
 """
 import io, math, struct, sys, zlib, gzip
 
-def read_nbt(buf):
+def read_nbt(buf, visit=None):
+    """Decode NBT. Optionally report the byte range of each named tag to visit."""
     def rd(fmt):
         size = struct.calcsize(fmt)
         v = struct.unpack(fmt, buf.read(size))
@@ -19,7 +20,7 @@ def read_nbt(buf):
     def name():
         n = rd('>H')
         return buf.read(n).decode('utf-8', 'replace')
-    def payload(t):
+    def payload(t, path):
         if t == 1: return rd('>b')
         if t == 2: return rd('>h')
         if t == 3: return rd('>i')
@@ -31,20 +32,25 @@ def read_nbt(buf):
         if t == 8: return name()
         if t == 9:
             et = rd('>b'); n = rd('>i')
-            return [payload(et) for _ in range(n)]
+            return [payload(et, (*path, i)) for i in range(n)]
         if t == 10:
             d = {}
             while True:
+                start = buf.tell() if visit is not None else 0
                 ct = rd('>b')
                 if ct == 0: return d
-                k = name(); d[k] = payload(ct)
+                k = name()
+                child = (*path, k) if visit is not None else ()
+                d[k] = payload(ct, child)
+                if visit is not None:
+                    visit(child, ct, start, buf.tell())
         if t == 11:
             n = rd('>i'); return list(struct.unpack('>%di' % n, buf.read(4 * n)))
         if t == 12:
             n = rd('>i'); return list(struct.unpack('>%dq' % n, buf.read(8 * n)))
         raise ValueError('tag %d' % t)
     t = rd('>b'); name()
-    return payload(t)
+    return payload(t, ())
 
 def chunk_nbt(region_dir, cx, cz):
     rx, rz = cx >> 5, cz >> 5

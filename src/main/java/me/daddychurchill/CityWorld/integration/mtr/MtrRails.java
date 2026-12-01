@@ -46,6 +46,14 @@ public final class MtrRails {
     private static final String[] ANGLES = { "E", "SEE", "SE", "SSE", "S", "SSW", "SW", "SWW", "W", "NWW", "NW", "NNW",
             "N", "NNE", "NE", "NEE" };
 
+    static Node pocketStart(Railways.Hub hub, int end) {
+        return at(hub, end * hub.pocketStart(), 0);
+    }
+
+    static Node pocketEnd(Railways.Hub hub, int end) {
+        return at(hub, end * hub.pocketEnd(), 0);
+    }
+
     /** A node: a block position and the compass direction (0-7, as {@code Railways.DIRS}) a train runs through it. */
     public record Node(int x, int y, int z, int dir) {
         /** The axis as MTR's node block reads it, in degrees: 0, 45, 90 or 135. */
@@ -644,7 +652,7 @@ public final class MtrRails {
                 // a train running toward this end is on the side's track times end; it comes back on the other
                 double arrive = end * side * spread, depart = -arrive;
                 Node in = at(hub, end * hub.mergeEnd(), arrive), back = at(hub, end * hub.mergeEnd(), depart);
-                Node p0 = at(hub, end * hub.pocketStart(), 0), p1 = at(hub, end * hub.pocketEnd(), 0);
+                Node p0 = pocketStart(hub, end), p1 = pocketEnd(hub, end);
                 rails.add(Rail.oneWay(in, out, p0, out, STATION_SPEED).signalled(POCKET));
                 rails.add(new Rail(p0, out, p1, out, false, false, rw.pocketSpeed(), rw.pocketSpeed(), true)
                         .signalled(POCKET));

@@ -708,9 +708,9 @@ public record CityWorldSettingsData(
      */
     public record Transit(java.util.Optional<Boolean> bypassStations, java.util.Optional<Boolean> looseIntercity,
             java.util.Optional<Boolean> intercityTurnBack, java.util.Optional<Integer> pocketSpeed,
-            java.util.Optional<String> hubKit) {
+            java.util.Optional<String> hubKit, TransitCapacity capacity) {
         public static final Transit DEFAULT = new Transit(java.util.Optional.empty(), java.util.Optional.empty(),
-                java.util.Optional.empty(), java.util.Optional.empty(), java.util.Optional.empty());
+                java.util.Optional.empty(), java.util.Optional.empty(), java.util.Optional.empty(), TransitCapacity.DEFAULT);
 
         /**
          * {@code hubKit} (7.4 station kits, off unless set): the name of a station kit folder under
@@ -724,8 +724,26 @@ public record CityWorldSettingsData(
                 Codec.BOOL.optionalFieldOf("looseIntercity").forGetter(Transit::looseIntercity),
                 Codec.BOOL.optionalFieldOf("intercityTurnBack").forGetter(Transit::intercityTurnBack),
                 Codec.intRange(10, 300).optionalFieldOf("pocketSpeed").forGetter(Transit::pocketSpeed),
-                Codec.STRING.optionalFieldOf("hubKit").forGetter(Transit::hubKit)
+                Codec.STRING.optionalFieldOf("hubKit").forGetter(Transit::hubKit),
+                TransitCapacity.CODEC.optionalFieldOf("capacity", TransitCapacity.DEFAULT).forGetter(Transit::capacity)
         ).apply(i, Transit::new));
+    }
+
+    /** Optional timetable limits. A zero pocket budget or metro headway keeps the legacy policy. */
+    public record TransitCapacity(double pocketTurnsPerMinute, boolean fleetLimit, int metroHeadway) {
+        public static final TransitCapacity DEFAULT = new TransitCapacity(0, false, 0);
+        public static final Codec<TransitCapacity> CODEC = RecordCodecBuilder.create(i -> i.group(
+                Codec.DOUBLE.validate(v -> Double.isFinite(v) && v >= 0
+                        ? com.mojang.serialization.DataResult.success(v)
+                        : com.mojang.serialization.DataResult.error(() -> "Expected a finite, non-negative pocket budget"))
+                        .optionalFieldOf("pocketTurnsPerMinute", 0.0).forGetter(TransitCapacity::pocketTurnsPerMinute),
+                Codec.BOOL.optionalFieldOf("fleetLimit", false).forGetter(TransitCapacity::fleetLimit),
+                Codec.intRange(0, Integer.MAX_VALUE).optionalFieldOf("metroHeadway", 0).forGetter(TransitCapacity::metroHeadway)
+        ).apply(i, TransitCapacity::new));
+
+        public boolean enabled() {
+            return pocketTurnsPerMinute > 0 || fleetLimit || metroHeadway > 0;
+        }
     }
 
     /**

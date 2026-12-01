@@ -20,6 +20,8 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 
 import me.daddychurchill.CityWorld.CityWorldMod;
+import me.daddychurchill.CityWorld.worldgen.CityWorldChunkGenerator;
+import me.daddychurchill.CityWorld.worldgen.CityWorldSettingsData.TransitCapacity;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
@@ -989,6 +991,8 @@ public final class MtrStations {
         cleared.clear();
         linesSignalled.clear();
         TRAIN_CAPS.clear();
+        plannedDuties.clear();
+        capReports.clear();
         offered = null;
         offeredFile = null;
     }
@@ -1174,6 +1178,14 @@ public final class MtrStations {
         java.util.Set<ResourceKey<Level>> dims = new java.util.HashSet<>();
         for (var player : server.getPlayerList().getPlayers())
             dims.add(player.serverLevel().dimension());
+        // Apply saved limits once after startup even on a measurement server with nobody logged in.
+        Set<ResourceKey<Level>> initialCaps = new HashSet<>();
+        for (ServerLevel level : server.getAllLevels())
+            if (!capReports.containsKey(level.dimension())
+                    && level.getChunkSource().getGenerator() instanceof CityWorldChunkGenerator gen
+                    && gen.transitCapacity().enabled())
+                initialCaps.add(level.dimension());
+        dims.addAll(initialCaps);
         // again every five minutes, or every 30 s while a line map waits for its station's routes: but only
         // QUICK_LISTS times running (a station that never gets routes would have MTR listed every 30 s for ever);
         // counted afresh whenever routes are made
@@ -1181,7 +1193,7 @@ public final class MtrStations {
         if (quick)
             quickLists++;
         for (ResourceKey<Level> dim : dims) {
-            if (MtrPids.PLATFORMS.containsKey(dim) && !five && !quick)
+            if (MtrPids.PLATFORMS.containsKey(dim) && !five && !quick && !initialCaps.contains(dim))
                 continue;
             Long since = inFlight.get(dim);
             if (since != null && ticks - since < TIMEOUT_TICKS)
@@ -1197,7 +1209,7 @@ public final class MtrStations {
                     signalLines(level, objects(have, "depots"));
                     capSidings(server, level, objects(have, "sidings"));
                     watchStanding(server, level, objects(have, "depots"), objects(have, "routes"));
-                    syncFrequencies(server, level, objects(have, "depots"), objects(have, "routes"));
+                    syncFrequencies(server, level, have);
                     clearAllOnce(server, level, objects(have, "depots"));
                 } catch (Throwable t) {
                     CityWorldMod.LOGGER.warn("CityWorld: listing MTR platforms failed: {}", t.toString());
@@ -1428,19 +1440,25 @@ public final class MtrStations {
      * are. An update asks MTR for no path; the trains already out run on, and the new timetable takes the next
      * departures. A cable car keeps its own; a depot of the player's is left alone.
      */
-    private static void syncFrequencies(MinecraftServer server, ServerLevel level, List<JsonObject> depots,
-            List<JsonObject> routes) {
-        if (offered == null || !(level.getChunkSource()
-                .getGenerator() instanceof me.daddychurchill.CityWorld.worldgen.CityWorldChunkGenerator gen)
-                || gen.railways() == null)
+    private static void syncFrequencies(MinecraftServer server, ServerLevel level, JsonObject listed) {
+        if (offered == null || !(level.getChunkSource().getGenerator() instanceof CityWorldChunkGenerator gen))
             return;
-        int headway = headwayOverride > 0 ? headwayOverride : gen.railways().settings().headway();
-        if (headway <= 0)
+        TransitCapacity capacity = gen.transitCapacity();
+        var railways = gen.railways();
+        if (railways == null && !capacity.enabled())
+            return;
+        int headway = headwayOverride > 0 ? headwayOverride : railways == null
+                ? gen.resolvedSettings().cities().railways().headway() : railways.settings().headway();
+        if (headway <= 0 && !capacity.enabled())
             return;
         int local = frequencyFor(headway);
-        int intercity = frequencyFor(Math.round(200f / Math.max(1, (local + 1) / 2)));
+        int intercity = headway > 0 ? intercityFrequency(local) : local;
         JsonArray out = new JsonArray();
-        for (JsonObject d : depots) {
+        Map<Long, Integer> limits = capacity.enabled()
+                ? rightSize(level, capacity, listed, out, new JsonArray(), Map.of(), headway > 0, local, intercity)
+                : Map.of();
+        List<JsonObject> routes = objects(listed, "routes");
+        for (JsonObject d : objects(listed, "depots")) {
             if (!d.has("id") || !d.has("routeIds") || d.getAsJsonArray("routeIds").isEmpty()
                     || "CABLE_CAR".equals(d.has("transportMode") ? d.get("transportMode").getAsString() : "TRAIN")
                     || !ourDepot(d.get("id").getAsLong()))
@@ -1449,19 +1467,15 @@ public final class MtrStations {
             if (route == null || "CABLE_CAR".equals(route.has("transportMode") ? route.get("transportMode").getAsString() : ""))
                 continue;
             boolean fast = "HIGH_SPEED".equals(route.has("routeType") ? route.get("routeType").getAsString() : "");
-            int want = fast ? intercity : local;
-            JsonArray have = d.has("frequencies") ? d.getAsJsonArray("frequencies") : new JsonArray();
-            boolean same = have.size() == 24;
-            for (int h = 0; same && h < 24; h++)
-                same = have.get(h).getAsInt() == want;
-            if (same)
+            long id = d.get("id").getAsLong();
+            if (capacity.enabled() && !limits.containsKey(id))
                 continue;
-            JsonArray frequencies = new JsonArray();
-            for (int h = 0; h < 24; h++)
-                frequencies.add(want);
-            JsonObject dep = d.deepCopy();
-            dep.add("frequencies", frequencies);
-            out.add(dep);
+            int want = limits.getOrDefault(id, fast ? intercity : local);
+            if (!hasFrequency(d, want)) {
+                JsonObject dep = d.deepCopy();
+                writeFrequency(dep, want);
+                out.add(dep);
+            }
         }
         if (out.isEmpty())
             return;
@@ -1479,6 +1493,240 @@ public final class MtrStations {
         } catch (Throwable t) {
             CityWorldMod.LOGGER.warn("CityWorld: could not set depots to the headway: {}", t.toString());
         }
+    }
+
+    private static final Map<Long, MtrCapacity.Duty> plannedDuties = new HashMap<>();
+    private static final Map<ResourceKey<Level>, List<String>> capReports = new HashMap<>();
+
+    public static String capacityReport(ServerLevel level) {
+        var lines = capReports.get(level.dimension());
+        if (lines == null)
+            return "No capacity calculation has run in this dimension.";
+        return lines.isEmpty() ? "No timetable frequencies capped." : String.join("\n", lines);
+    }
+
+    private static int intercityFrequency(int local) {
+        return frequencyFor(Math.round(200f / Math.max(1, (local + 1) / 2)));
+    }
+
+    private static boolean hasFrequency(JsonObject depot, int frequency) {
+        JsonArray have = depot.getAsJsonArray("frequencies");
+        if (have == null || have.size() != 24)
+            return false;
+        for (var hour : have)
+            if (hour.getAsInt() != frequency)
+                return false;
+        return true;
+    }
+
+    private static void writeFrequency(JsonObject depot, int frequency) {
+        JsonArray hours = new JsonArray();
+        for (int h = 0; h < 24; h++)
+            hours.add(frequency);
+        depot.add("frequencies", hours);
+    }
+
+    private static Map<Long, JsonObject> indexById(List<JsonObject> listed, JsonArray updates) {
+        Map<Long, JsonObject> result = new java.util.TreeMap<>();
+        for (JsonObject object : listed)
+            result.put(object.get("id").getAsLong(), object);
+        for (var update : updates) {
+            JsonObject object = update.getAsJsonObject();
+            result.put(object.get("id").getAsLong(), object);
+        }
+        return result;
+    }
+
+    private static final MtrCapacity.Duty UNKNOWN_DUTY = new MtrCapacity.Duty(0, 0, Map.of());
+
+    private static Map<Long, Integer> rightSize(ServerLevel level, TransitCapacity capacity, JsonObject listed,
+            JsonArray depotUpdates, JsonArray routeUpdates, Map<Long, MtrCapacity.Duty> pending,
+            boolean localPolicy, int local, int intercity) {
+        boolean pocket = capacity.pocketTurnsPerMinute() > 0;
+        boolean fleet = capacity.fleetLimit();
+        MtrCapacity.Read live = pocket || fleet ? MtrCapacity.Read.of(level, pocket) : new MtrCapacity.Read();
+        var depots = indexById(objects(listed, "depots"), depotUpdates);
+        var routes = indexById(objects(listed, "routes"), routeUpdates);
+        var platforms = indexById(objects(listed, "platforms"), new JsonArray());
+        var sidings = objects(listed, "sidings");
+        List<MtrCapacity.Service> services = new ArrayList<>();
+        for (var entry : depots.entrySet()) {
+            long id = entry.getKey();
+            JsonObject depot = entry.getValue();
+            JsonArray ids = depot.getAsJsonArray("routeIds");
+            if (ids == null || ids.isEmpty() || "CABLE_CAR".equals(string(depot, "transportMode"))
+                    || !pending.containsKey(id) && !ourDepot(id))
+                continue;
+            List<JsonObject> runs = new ArrayList<>();
+            for (var routeId : ids) {
+                JsonObject route = routes.get(routeId.getAsLong());
+                if (route != null && !"CABLE_CAR".equals(string(route, "transportMode"))
+                        && !Boolean.parseBoolean(string(route, "hidden")))
+                    runs.add(route);
+            }
+            if (runs.isEmpty())
+                continue;
+            JsonObject first = runs.getFirst();
+            boolean fast = "HIGH_SPEED".equals(string(first, "routeType"));
+            boolean metro = !fast && string(first, "routeNumber").isEmpty()
+                    && ids.get(0).getAsLong() == routeId(id, 1)
+                    && !string(first, "name").startsWith("Local:");
+            JsonArray hours = depot.getAsJsonArray("frequencies");
+            int requested = pending.containsKey(id) || !localPolicy
+                    ? hours == null || hours.isEmpty() ? local : hours.get(0).getAsInt()
+                    : fast ? intercity : local;
+            int want = metro && capacity.metroHeadway() > 0 ? frequencyFor(capacity.metroHeadway()) : requested;
+            MtrCapacity.Duty duty = pending.get(id);
+            if (duty == null)
+                duty = live.duty(id, plannedDuties.get(id));
+            if (duty == null)
+                duty = fleet ? fallbackDuty(depot, runs, platforms, sidings, live.published) : UNKNOWN_DUTY;
+            String number = string(first, "routeNumber");
+            String label = string(depot, "name") + " [" + id + "] " + (number.isEmpty() ? string(first, "name") : number);
+            var service = new MtrCapacity.Service(id, label, fast, Math.max(requested, want), want, duty);
+            if (want < requested)
+                service.metro = "metro " + capacity.metroHeadway() + " s (f " + want + ")";
+            if (fleet)
+                service.limitFleet();
+            services.add(service);
+        }
+        var loads = MtrCapacity.limitTurns(services, capacity.pocketTurnsPerMinute());
+        Map<Long, Integer> result = new HashMap<>();
+        List<String> report = new ArrayList<>();
+        for (var service : services) {
+            result.put(service.id, service.applied);
+            if (service.applied >= service.requested)
+                continue;
+            List<String> reasons = new ArrayList<>();
+            if (!service.metro.isEmpty())
+                reasons.add(service.metro);
+            if (!service.fleet.isEmpty())
+                reasons.add(service.fleet);
+            for (var turn : service.bindingTurns)
+                reasons.add(String.format(java.util.Locale.ROOT, "pocket %s %.1f -> %.1f turns/min (budget %s, %d turns/duty)",
+                        turn, perMinute(loads.requested().get(turn)), perMinute(loads.applied().get(turn)),
+                        capacity.pocketTurnsPerMinute(), service.duty.turns().get(turn)));
+            report.add(service.name + " requested f=" + service.requested + " applied f=" + service.applied
+                    + " (" + String.join("; ", reasons) + ")");
+        }
+        if (pocket)
+            loads.applied().forEach((turn, rate) -> {
+                if (perMinute(rate) > capacity.pocketTurnsPerMinute() + 1e-9)
+                    report.add("pocket " + turn + " still needs " + perMinute(rate) + " turns/min at f=1"
+                            + " (budget " + capacity.pocketTurnsPerMinute() + ")");
+            });
+        var previous = capReports.put(level.dimension(), List.copyOf(report));
+        for (String line : report)
+            if (previous == null || !previous.contains(line))
+                CityWorldMod.LOGGER.info("CityWorld: timetable cap {}", line);
+        for (var update : depotUpdates) {
+            JsonObject depot = update.getAsJsonObject();
+            Integer frequency = result.get(depot.get("id").getAsLong());
+            if (frequency != null)
+                writeFrequency(depot, frequency);
+        }
+        return result;
+    }
+
+    private static double perMinute(int turns) {
+        return 60.0 * turns / MtrCapacity.CYCLE_SECONDS;
+    }
+
+    private static String string(JsonObject object, String key) {
+        return object.has(key) ? object.get(key).getAsString() : "";
+    }
+
+    private static long fleetSize(List<JsonObject> sidings) {
+        long trains = 0;
+        for (JsonObject siding : sidings) {
+            if (!siding.has("maxVehicles"))
+                continue;
+            long size = siding.get("maxVehicles").getAsLong();
+            if (size == 0)
+                return 0; // unlimited
+            trains += Math.max(0, size);
+        }
+        return trains;
+    }
+
+    private static MtrCapacity.Duty fallbackDuty(JsonObject depot, List<JsonObject> runs,
+            Map<Long, JsonObject> platforms, List<JsonObject> sidings, Map<Long, List<?>> published) {
+        JsonObject p = depot.getAsJsonObject("position1"), q = depot.getAsJsonObject("position2");
+        List<JsonObject> yard = p == null || q == null ? List.of() : inBox(sidings, new int[] {
+                Math.min(p.get("x").getAsInt(), q.get("x").getAsInt()), Math.min(p.get("z").getAsInt(), q.get("z").getAsInt()),
+                Math.max(p.get("x").getAsInt(), q.get("x").getAsInt()), Math.max(p.get("z").getAsInt(), q.get("z").getAsInt())
+        });
+        List<List<JsonObject>> stops = new ArrayList<>();
+        double correction = 0;
+        for (JsonObject route : runs) {
+            List<JsonObject> calls = new ArrayList<>();
+            for (var call : route.getAsJsonArray("routePlatformData")) {
+                var platform = platforms.get(call.getAsJsonObject().get("platformId").getAsLong());
+                if (platform != null)
+                    calls.add(platform);
+            }
+            stops.add(calls);
+            List<?> times = published.getOrDefault(route.get("id").getAsLong(), List.of());
+            if (calls.size() != route.getAsJsonArray("routePlatformData").size())
+                continue;
+            for (int i = 1; i < calls.size() && i <= times.size(); i++) {
+                long duration = ((Number) times.get(i - 1)).longValue();
+                if (duration > 0) {
+                    // The published hop already includes braking and acceleration, so add the platform dwell.
+                    JsonObject platform = calls.get(i);
+                    double dwell = platform.has("dwellTime") ? platform.get("dwellTime").getAsLong() / 1000.0 : STOP_SECONDS;
+                    correction += duration / 1000.0 - travel(calls.get(i - 1), platform) + dwell - STOP_SECONDS;
+                }
+            }
+        }
+        return new MtrCapacity.Duty(estimatedDuty(stops, yard, 0) + correction, fleetSize(yard), Map.of());
+    }
+
+    private static double estimatedDuty(List<List<JsonObject>> runs, List<JsonObject> yard, double plannedDistance) {
+        List<JsonObject> calls = runs.stream().flatMap(List::stream).toList();
+        if (calls.isEmpty())
+            return 0;
+        double running = 0;
+        for (int i = 1; i < calls.size(); i++)
+            running += travel(calls.get(i - 1), calls.get(i));
+        double deadhead = 0;
+        for (JsonObject siding : yard)
+            deadhead = Math.max(deadhead, travel(siding, calls.getFirst()) + travel(calls.getLast(), siding));
+        // Existing STOP_SECONDS allowance includes dwell, braking and turns. Include both yard legs.
+        return Math.max(running, plannedDistance / RUN_SPEED) + deadhead + (calls.size() + 2) * STOP_SECONDS;
+    }
+
+    private static double travel(JsonObject from, JsonObject to) {
+        double[] a = mid(from), b = mid(to);
+        return a == null || b == null ? 0 : Math.hypot(a[0] - b[0], a[1] - b[1]) / RUN_SPEED;
+    }
+
+    private static Map<MtrCapacity.Turn, Integer> plannedTurns(Run run, List<JsonObject> out, List<JsonObject> back) {
+        Map<MtrCapacity.Turn, Integer> turns = new HashMap<>();
+        for (var call : run.service().stops()) {
+            if (call.hub().pockets() && call.in() != 0 && (call.turnsBack() || call.out() == 0)) {
+                // Entering by in means the train runs through the platform toward the opposite end.
+                var a = MtrRails.pocketStart(call.hub(), -call.in());
+                var b = MtrRails.pocketEnd(call.hub(), -call.in());
+                var key = new MtrCapacity.Turn(new MtrCapacity.Point(a.x(), a.y(), a.z()),
+                        new MtrCapacity.Point(b.x(), b.y(), b.z()));
+                turns.merge(key, call.turnsBack() ? 2 : 1, Integer::sum);
+            }
+        }
+        if (!out.isEmpty() && !back.isEmpty() && out.getLast().get("id").equals(back.getFirst().get("id"))) {
+            turns.merge(turnOn(out.getLast()), 1, Integer::sum);
+        }
+        return turns;
+    }
+
+    private static MtrCapacity.Turn turnOn(JsonObject platform) {
+        return new MtrCapacity.Turn(turnPoint(platform.getAsJsonObject("position1")),
+                turnPoint(platform.getAsJsonObject("position2")));
+    }
+
+    private static MtrCapacity.Point turnPoint(JsonObject position) {
+        return new MtrCapacity.Point(position.get("x").getAsLong(), position.get("y").getAsLong(),
+                position.get("z").getAsLong());
     }
 
     /**
@@ -1692,6 +1940,9 @@ public final class MtrStations {
                 MtrPids.remember(dimension, platforms, mtrRoutes);
                 var rw = level.getChunkSource().getGenerator() instanceof me.daddychurchill.CityWorld.worldgen.CityWorldChunkGenerator g
                         ? g.railways() : null;
+                TransitCapacity capacity = level.getChunkSource().getGenerator() instanceof CityWorldChunkGenerator gen
+                        ? gen.transitCapacity() : TransitCapacity.DEFAULT;
+                Map<Long, MtrCapacity.Duty> pendingDuties = new HashMap<>();
                 JsonArray routes = new JsonArray(), depotOut = new JsonArray(), sidingOut = new JsonArray(),
                         platformOut = new JsonArray();
                 List<RouteJob> done = new ArrayList<>(), sent = new ArrayList<>();
@@ -1929,6 +2180,14 @@ public final class MtrStations {
                                     share.size()));
                             sidingOut.add(siding);
                         }
+                        if (capacity.enabled()) {
+                            List<JsonObject> thereStops = outStops.get(r), returnStops = backStops.get(r);
+                            var turns = capacity.pocketTurnsPerMinute() > 0
+                                    ? plannedTurns(run, thereStops, returnStops) : Map.<MtrCapacity.Turn, Integer>of();
+                            pendingDuties.put(depotId, new MtrCapacity.Duty(
+                                    estimatedDuty(List.of(thereStops, returnStops), share, 2 * run.length()),
+                                    fleetSize(share), turns));
+                        }
                     }
                     for (JsonObject spare : spares) {
                         // no routes, its old ones hidden, its area a block beside the yard so its sidings go to the
@@ -2043,6 +2302,11 @@ public final class MtrStations {
                                     : 1);
                             sidingOut.add(siding);
                         }
+                        if (capacity.enabled())
+                            pendingDuties.put(depotId, new MtrCapacity.Duty(
+                                    estimatedDuty(List.of(there, back), yards.get(t), 0),
+                                    fleetSize(yards.get(t)), nd == 2 && capacity.pocketTurnsPerMinute() > 0
+                                            ? Map.of(turnOn(there.getLast()), 1) : Map.of()));
                     }
                     // platform numbers on the island: 1 the low track, 2 the high (a player's own name stays)
                     for (int t = 0; t < 2; t++) {
@@ -2119,6 +2383,7 @@ public final class MtrStations {
                 }
                 // CityWorld's own depots whose paths were not found: asked again once more track is in (see RETRIES)
                 List<Long> retry = new ArrayList<>();
+                boolean hasNewDuties = false;
                 int railsNow = railsSent.getOrDefault(dimension, 0);
                 Map<?, ?> retryGraph = null;
                 List<JsonObject> allRoutes = objects(have, "routes");
@@ -2132,6 +2397,8 @@ public final class MtrStations {
                     // NONE: never worked out. Asked this session, MTR is still at it; otherwise its search was lost
                     // (the game stopped mid-search: BypassCity, 7.4 round 32c) and it is asked once more now
                     boolean neverRun = status.equals("NONE") && !askedAt.containsKey(id);
+                    if (status.equals("SUCCESSFUL") && plannedDuties.remove(id) != null)
+                        hasNewDuties = true;
                     // a depot never answered was never found wanting: round 32d gave some up unasked (Silverham)
                     if (neverRun && offered.remove(gaveUpKey(id)))
                         CityWorldMod.LOGGER.info("CityWorld: depot \"{}\" was given up on before its path was ever "
@@ -2182,9 +2449,25 @@ public final class MtrStations {
                     saveOffered();
                     if (!retry.isEmpty())
                         generate(server, level, retry);
+                    if (hasNewDuties)
+                        syncFrequencies(server, level, have);
                     return;
                 }
                 JsonObject request = new JsonObject();
+                if (capacity.enabled()) {
+                    int headway = headwayOverride > 0 ? headwayOverride : rw == null ? 0 : rw.settings().headway();
+                    int local = frequencyFor(headway);
+                    Map<Long, Integer> limits = rightSize(level, capacity, have, depotOut, routes, pendingDuties,
+                            headway > 0, local, headway > 0 ? intercityFrequency(local) : local);
+                    for (JsonObject depot : depots) {
+                        long id = depot.get("id").getAsLong();
+                        if (!pendingDuties.containsKey(id) && limits.containsKey(id) && !hasFrequency(depot, limits.get(id))) {
+                            JsonObject update = depot.deepCopy();
+                            writeFrequency(update, limits.get(id));
+                            depotOut.add(update);
+                        }
+                    }
+                }
                 request.add("routes", routes);
                 request.add("depots", depotOut);
                 request.add("sidings", sidingOut);
@@ -2194,6 +2477,7 @@ public final class MtrStations {
                 int numbered = platformOut.size();
                 api.send(api.updateData, server, level, api.newUpdateRequest(request.toString()), updated -> {
                     inFlight.remove(dimension);
+                    plannedDuties.putAll(pendingDuties);
                     railsSince.add(dimension); // a path worked out before MTR has the routes fails: look again
                     StringBuilder names = new StringBuilder();
                     for (RouteJob job : sent) {
@@ -2419,7 +2703,7 @@ public final class MtrStations {
             try {
                 JsonObject have = JsonParser.parseString(api.json(listed)).getAsJsonObject();
                 List<JsonObject> depots = objects(have, "depots");
-                syncFrequencies(server, level, depots, objects(have, "routes"));
+                syncFrequencies(server, level, have);
                 List<Long> ids = new ArrayList<>();
                 for (JsonObject d : depots)
                     if (d.has("id") && ourDepot(d.get("id").getAsLong()) && d.has("routeIds")

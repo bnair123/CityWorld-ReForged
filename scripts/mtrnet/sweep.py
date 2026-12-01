@@ -298,7 +298,7 @@ def call_path(entries, platforms, stations, dimension):
 def policy_rate(step, entry):
     # Legacy collector fallback when a numbered CityWorld route has no published count.
     route = route_name(entry)
-    if step['frequency'] and re.fullmatch(r'(L|IC|ICE)\d+', route):
+    if not step.get('right_sized') and step['frequency'] and re.fullmatch(r'(L|IC|ICE)\d+', route):
         frequency = step['frequency']
         if route.startswith('I'):
             # Match MtrStations: round to a headway in seconds, then back to a frequency.

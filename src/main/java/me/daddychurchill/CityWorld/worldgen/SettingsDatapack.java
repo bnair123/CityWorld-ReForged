@@ -255,6 +255,14 @@ public final class SettingsDatapack {
         cities.addProperty("maxWater", c.maxWater());
         cities.addProperty("minNear", c.minNear());
         cities.addProperty("rivers", c.rivers());
+        var limits = c.transit().capacity();
+        JsonObject capacity = new JsonObject();
+        capacity.addProperty("pocketTurnsPerMinute", limits.pocketTurnsPerMinute());
+        capacity.addProperty("fleetLimit", limits.fleetLimit());
+        capacity.addProperty("metroHeadway", limits.metroHeadway());
+        JsonObject transit = new JsonObject();
+        transit.add("capacity", capacity);
+        cities.add("transit", transit);
         root.add("cities", cities);
 
         CityWorldSettingsData.Roads rd = d.roads();
