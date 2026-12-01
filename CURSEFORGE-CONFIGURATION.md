@@ -608,13 +608,15 @@ that pass each other, and which fast trains run. Both are **on in a world made w
 and off in an older one.
 
 ```json
-"cities": { "transit": { "bypassStations": true, "looseIntercity": true } }
+"cities": { "transit": { "bypassStations": true, "looseIntercity": true, "intercityTurnBack": false, "pocketSpeed": 80 } }
 ```
 
 | Setting | Default | What it does |
 |---|---|---|
 | `bypassStations` | *by world* | A through station gets two tracks through its middle with no platform. With **Minecraft Transit Railway** a train that doesn't stop there runs straight through on them and passes a train standing at a platform, which before had to wait behind it. The platforms sit on loops either side. Where trains may end or turn back (a city of 400 blocks or more, or three lines or more), a turn-back pocket lies past each end of the platforms, between the through tracks: a train ending there unloads, pulls forward into the pocket, reverses, and comes out to a platform on the other side, so it never blocks a platform while it turns. Such stations are longer (about 550 blocks from throat to throat with the default `stationLength`, against about 220) and one pair of tracks wider. **It moves stations: never turn it on in a world whose stations are already built.** |
 | `looseIntercity` | *by world* | With **Minecraft Transit Railway**: an Intercity also runs where it would call at only its two ends, as long as it passes at least one station (before, it needed three calls). Between its ends it still calls only at big cities. Only what MTR is given changes, so an older world may turn it on, but without bypass stations the extra fast trains queue behind the Locals on the same track. |
+| `intercityTurnBack` | *by world* (off with bypass stations) | *(7.4 round 34)* With **Minecraft Transit Railway**: whether an Intercity may run where it turns back partway along its run (where two of its lines meet a station at the same end). Off, no Intercity runs there: such a run is a slow detour, and every train turning at a station shares one turn-back pocket. In BypassCity, Shorewick's single pocket took 3.7 turns a minute and the lines through it got minutes later every few minutes. The Locals still call everywhere. Only what MTR is given changes; a depot that ran such an Intercity has that share emptied and its routes hidden. |
+| `pocketSpeed` | `80` | *(7.4 round 34)* The speed, in km/h, of the turn-back pocket at a bypass station (it was 40), so a turning train clears the pocket sooner. A world with pockets gets them again at the new speed once a player comes near (or with `/cityworld trains build`). |
 
 `oceans` is a group of its own:
 

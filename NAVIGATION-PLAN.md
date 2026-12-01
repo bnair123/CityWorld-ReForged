@@ -1156,6 +1156,44 @@ the suggestion but I can switch between the 2".
 - *Not yet:* in game, and a dev server (`PROBE=trip` plans both ways headlessly), because the game held 29 of 31 GB.
   The street routes of the walks, the guidance, the chat lines and the key are compiled, not seen.
 
+**Round 34 (2026-12-01, mc1.21.1 `5c8410bf`, built `cityworld-7.4-dev-round34`, not yet in Arcadia): no Intercity
+that turns back partway; faster turn-back pockets.** bnair: "Do 1 and 2 and we shall see if its enough before doing 3".
+- *Symptom (BypassCity):* the Silverham corridor ran minutes late. L25, L47 and IC32 share Shorewick, and IC32 turned
+  back there partway along its run, so its trains crossed the station twice. Shorewick's single pocket took 3.7 turns a
+  minute, at 40 km/h.
+- *Fix:*
+  - Option 1: no Intercity whose run turns back partway (`MtrServices.serviceOn`). The Locals still call at every
+    station. Setting `transit.intercityTurnBack`; it defaults to off in a world with bypass stations and on elsewhere
+    (`-Dcityworld.intercityTurnBack`).
+  - Option 2: the pockets run at 80 km/h instead of 40. Setting `transit.pocketSpeed`, 10–300
+    (`-Dcityworld.pocketSpeed`). A pocket rail's id carries its speed, so an existing world gets the faster pockets
+    again.
+  - A depot share that no longer runs a service is emptied and moved aside, and its routes are hidden ("(no longer
+    run)").
+  - `ROUTES_REVISION` 31 → 34, so a world from before re-examines its depots. Working depots whose platforms match keep
+    running as they are.
+- *Measured:* the BypassCity dev copy (fresh world, `trains build 8500` at -1254 1494 and at 3500 8500), control
+  (round 33) against round 34, median lateness 34 minutes in:
+
+  | Service | Round 33 | Round 34 |
+  |---|---|---|
+  | L25 | 238 s | 20 s |
+  | L47 | 186 s | 8 s |
+  | IC32 | 217 s | not run |
+  | ICE64 | 478 s | 288 s, still rising |
+  | ICE36 | 240 s | 171 s, still rising |
+
+- *Upgrade:* the round 33 control world, restarted on round 34. The build retired "Silverham Depot 3" and
+  "Clearvale Depot 2" ("no longer runs a service; its routes are hidden"). Their depots were sent again and every path
+  was found at once; no errors.
+- *Checked:* self-test PASS (232, plan hashes unchanged); exact exit/halt check 0 on 866 classes (control 2).
+- *Left:*
+  - Option 3 (spacing the services that share a pocket) is not done; it waits on bnair's play.
+  - The ICE queue at Ravenridge P3/P4 is a separate problem; L90 still turns back there.
+  - `MtrServices.servicesAt` gives one service per line and kind, so L47 drops out of `MtrShares.plan` and shares
+    platforms P8/P1 with L25. This is confirmed and not fixed.
+  - Station layouts to dev-test, from `docs/station-layouts/`: 03 (centre island) and 04 (turning loop).
+
 **Known, left for later** (each is a planning change or rare):
 - A railway candidate can reach past the `touching` pad box, which would leave gaps in its trackbed.
 - A planning failure in `line()`/`planned()` is re-planned by every chunk.
