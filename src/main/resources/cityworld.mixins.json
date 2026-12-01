@@ -1,0 +1,12 @@
+{
+  "required": false,
+  "minVersion": "0.8",
+  "package": "me.daddychurchill.CityWorld.mixin",
+  "compatibilityLevel": "JAVA_21",
+  "mixins": [
+    "MtrPathFinderMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 0
+  }
+}

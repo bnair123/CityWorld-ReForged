@@ -27,6 +27,11 @@ logoFile="cityworld.png"
 logoBlur=false
 iconBlur=false
 
+# MTR's depot path search, answered by a shortest-time search when MTR is present (7.4 round 33,
+# integration/mtr/MtrFastPath). The mixin names MTR by string and is @Pseudo: without MTR it applies to nothing.
+[[mixins]]
+config="cityworld.mixins.json"
+
 [[dependencies.${mod_id}]]
     modId="neoforge"
     type="required"
