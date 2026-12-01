@@ -699,13 +699,23 @@ public record CityWorldSettingsData(
      * {@code looseIntercity}: an Intercity also runs where it would call at only its two ends, as long as it passes a
      * station (it still calls only at big cities between its ends); only what MTR is
      * given changes, so an older world may turn it on (more fast trains, on track that may not have the room).
+     * {@code intercityTurnBack} (7.4 round 34): whether an Intercity may turn back partway along its run, where two of
+     * its lines meet a station at the same end. Off (the default with bypass stations) it does not run there: it was a
+     * slow detour, and every train turning at a station shares that end's one pocket (BypassCity's Shorewick: 3.7 turns
+     * a minute through one pocket, the lines minutes late and getting later). Only what MTR is given changes.
+     * {@code pocketSpeed} (km/h, 7.4 round 34): the turn-back pocket's speed, 80 by default (it was 40); a world with
+     * pockets gets its pockets again at the new speed when a player comes near.
      */
-    public record Transit(java.util.Optional<Boolean> bypassStations, java.util.Optional<Boolean> looseIntercity) {
-        public static final Transit DEFAULT = new Transit(java.util.Optional.empty(), java.util.Optional.empty());
+    public record Transit(java.util.Optional<Boolean> bypassStations, java.util.Optional<Boolean> looseIntercity,
+            java.util.Optional<Boolean> intercityTurnBack, java.util.Optional<Integer> pocketSpeed) {
+        public static final Transit DEFAULT = new Transit(java.util.Optional.empty(), java.util.Optional.empty(),
+                java.util.Optional.empty(), java.util.Optional.empty());
 
         public static final Codec<Transit> CODEC = RecordCodecBuilder.create(i -> i.group(
                 Codec.BOOL.optionalFieldOf("bypassStations").forGetter(Transit::bypassStations),
-                Codec.BOOL.optionalFieldOf("looseIntercity").forGetter(Transit::looseIntercity)
+                Codec.BOOL.optionalFieldOf("looseIntercity").forGetter(Transit::looseIntercity),
+                Codec.BOOL.optionalFieldOf("intercityTurnBack").forGetter(Transit::intercityTurnBack),
+                Codec.intRange(10, 300).optionalFieldOf("pocketSpeed").forGetter(Transit::pocketSpeed)
         ).apply(i, Transit::new));
     }
 

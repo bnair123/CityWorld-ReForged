@@ -112,6 +112,9 @@ public final class MtrRails {
             long h = 0x5241_494CL ^ lo * 0x9E3779B97F4A7C15L ^ Long.rotateLeft(hi, 29);
             // a signalled rail is a different offer: a world given it unsignalled gets it again
             h ^= signal * 0xC2B2AE3D27D4EB4FL;
+            // a pocket at another speed than round 32's 40 is a different offer too (7.4 round 34): the world gets it again
+            if (turnBack && signal == POCKET && speed != DEPOT_SPEED)
+                h ^= speed * 0x94D049BB133111EBL;
             h ^= h >>> 31;
             return h == 0 ? 1 : h;
         }
@@ -643,7 +646,8 @@ public final class MtrRails {
                 Node in = at(hub, end * hub.mergeEnd(), arrive), back = at(hub, end * hub.mergeEnd(), depart);
                 Node p0 = at(hub, end * hub.pocketStart(), 0), p1 = at(hub, end * hub.pocketEnd(), 0);
                 rails.add(Rail.oneWay(in, out, p0, out, STATION_SPEED).signalled(POCKET));
-                rails.add(new Rail(p0, out, p1, out, false, false, DEPOT_SPEED, DEPOT_SPEED, true).signalled(POCKET));
+                rails.add(new Rail(p0, out, p1, out, false, false, rw.pocketSpeed(), rw.pocketSpeed(), true)
+                        .signalled(POCKET));
                 rails.add(Rail.oneWayBack(back, out, p0, out, STATION_SPEED).signalled(POCKET));
             }
         return rails;

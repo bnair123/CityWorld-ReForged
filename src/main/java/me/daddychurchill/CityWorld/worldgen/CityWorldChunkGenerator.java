@@ -807,7 +807,10 @@ public class CityWorldChunkGenerator extends ChunkGenerator {
                                     madeWith() >= MADE_WITH_HUB || Boolean.getBoolean("cityworld.hub"),
                                     transit.bypassStations().orElse(bypassMade),
                                     transit.looseIntercity().orElse(Boolean.parseBoolean(
-                                            System.getProperty("cityworld.looseIntercity", Boolean.toString(bypassMade))))) : null;
+                                            System.getProperty("cityworld.looseIntercity", Boolean.toString(bypassMade)))),
+                                    transit.intercityTurnBack().orElse(Boolean.parseBoolean(
+                                            System.getProperty("cityworld.intercityTurnBack", Boolean.toString(!bypassMade)))),
+                                    transit.pocketSpeed().orElse(Integer.getInteger("cityworld.pocketSpeed", 80))) : null;
                     // a cable car up a big mountain beside a city: with the railways (a 7.4 world), or asked for
                     // (a world made before 7.4's metro has none: an explored city would get half a cable car)
                     cableCars = railways != null && (madeWith() >= MADE_WITH_METRO || Boolean.getBoolean("cityworld.cablecars.on"))

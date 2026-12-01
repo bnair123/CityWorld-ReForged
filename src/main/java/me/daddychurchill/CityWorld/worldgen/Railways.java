@@ -319,7 +319,8 @@ public final class Railways {
     }
     private final ConcurrentHashMap<Long, java.util.Optional<Hub>> hubs = new ConcurrentHashMap<>();
 
-    private final boolean services2, hub, bypass, looseIntercity;
+    private final boolean services2, hub, bypass, looseIntercity, intercityTurnBack;
+    private final int pocketSpeed;
 
     public Railways(CitySites sites, Highways highways, CityWorldSettingsData.Railways settings) {
         this(sites, highways, settings, false, false);
@@ -336,6 +337,11 @@ public final class Railways {
 
     public Railways(CitySites sites, Highways highways, CityWorldSettingsData.Railways settings, boolean services2,
             boolean hub, boolean bypass, boolean looseIntercity) {
+        this(sites, highways, settings, services2, hub, bypass, looseIntercity, true, 40);
+    }
+
+    public Railways(CitySites sites, Highways highways, CityWorldSettingsData.Railways settings, boolean services2,
+            boolean hub, boolean bypass, boolean looseIntercity, boolean intercityTurnBack, int pocketSpeed) {
         this.sites = sites;
         this.highways = highways;
         this.settings = settings;
@@ -344,6 +350,22 @@ public final class Railways {
         this.hub = hub;
         this.bypass = bypass;
         this.looseIntercity = looseIntercity;
+        this.intercityTurnBack = intercityTurnBack;
+        this.pocketSpeed = pocketSpeed;
+    }
+
+    /**
+     * Whether an Intercity may turn back partway along its run (7.4 round 34, {@code transit.intercityTurnBack}; off
+     * by default with bypass stations): such a run is a slow detour, and it shares the station's one turn-back pocket
+     * with every Local turning there.
+     */
+    public boolean intercityTurnBack() {
+        return intercityTurnBack;
+    }
+
+    /** The turn-back pocket's speed, km/h (7.4 round 34, {@code transit.pocketSpeed}; 80, was 40). */
+    public int pocketSpeed() {
+        return pocketSpeed;
     }
 
     /**

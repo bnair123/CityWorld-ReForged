@@ -94,9 +94,11 @@ public final class MtrStations {
     /**
      * CityWorld's railway routes are sent again, once, where MTR has them from before this revision (7.4 round 28:
      * passing trains kept off the turn-back platforms, and the ICE expresses): the depot's routes and sidings are
-     * replaced, a few depots at a time ({@link #MAX_REVISIONS}), since each one's paths are worked out again.
+     * replaced, a few depots at a time ({@link #MAX_REVISIONS}), since each one's paths are worked out again. Round 34:
+     * an Intercity that turned back partway is no longer run, so its depot share is emptied and its routes hidden;
+     * working depots whose platforms match keep running as they are.
      */
-    private static final long ROUTES_REVISION = 31;
+    private static final long ROUTES_REVISION = 34;
     private static final int MAX_REVISIONS = 3;
     /**
      * Whether this revision sends again the depots already on the one before whose paths MTR found. Round 29 only
@@ -1783,6 +1785,14 @@ public final class MtrStations {
                     int[] from = new int[n + 1];
                     for (int r = 0; r <= n; r++)
                         from[r] = Math.round(r * yard.size() / (float) n);
+                    // shares of this depot MTR has with routes that it no longer has a service for (one dropped: 7.4
+                    // round 34's Intercities that turned back partway)
+                    List<JsonObject> spares = new ArrayList<>();
+                    for (int r = n; r < 8; r++) {
+                        JsonObject spare = byId(depots, splitDepot(job.depotId(), r));
+                        if (spare != null && spare.has("routeIds") && !spare.getAsJsonArray("routeIds").isEmpty())
+                            spares.add(spare);
+                    }
                     // every hop checked on MTR's own rails first (7.4 round 29), a platform MTR can't reach swapped for
                     // one it can; a service with no path at all is left out rather than have MTR search for one
                     boolean[] noPath = new boolean[n];
@@ -1820,7 +1830,7 @@ public final class MtrStations {
                             same = !noPath[r] && samePlatforms(byId(mtrRoutes, routeId(id, 1)), outStops.get(r))
                                     && samePlatforms(byId(mtrRoutes, routeId(id, 2)), backStops.get(r));
                         }
-                        if (same) {
+                        if (same && spares.isEmpty()) {
                             done.add(job);
                             continue;
                         }
@@ -1840,8 +1850,8 @@ public final class MtrStations {
                             dep.addProperty("name", job.city() + " Depot " + (r + 1));
                             dep.addProperty("color", run.service().kind() == MtrServices.Kind.LOCAL ? COLOURS[r % COLOURS.length] : INTERCITY_COLOUR);
                         }
-                        if (n > 1) {
-                            // this share's slice of the yard: cut halfway between neighbouring shares' sidings
+                        if (n > 1 || !spares.isEmpty()) {
+                            // this share's slice of the yard (the whole yard for one share that had others): cut halfway between neighbouring shares' sidings
                             int lo = acrossX ? box[0] : box[1], hi = acrossX ? box[2] : box[3];
                             if (r > 0)
                                 lo = (int) Math.floor((axis(yard.get(from[r] - 1), acrossX) + axis(yard.get(from[r]), acrossX)) / 2) + 1;
@@ -1917,6 +1927,22 @@ public final class MtrStations {
                                     share.size()));
                             sidingOut.add(siding);
                         }
+                    }
+                    for (JsonObject spare : spares) {
+                        // no routes, its old ones hidden, its area a block beside the yard so its sidings go to the
+                        // shares that run (its trains are taken off with the depot's, as it is being revised)
+                        long spareId = spare.get("id").getAsLong();
+                        spare.add("routeIds", new JsonArray());
+                        spare.add("position1", position(box[0] - 8, Long.MIN_VALUE, box[1] - 8));
+                        spare.add("position2", position(box[0] - 8, Long.MAX_VALUE, box[1] - 8));
+                        depotOut.add(spare);
+                        for (int w = 1; w <= 2; w++) {
+                            JsonObject gone = routeJson(routeId(spareId, w), "(no longer run)", 0x808080, "NORMAL", List.of());
+                            gone.addProperty("hidden", true);
+                            routes.add(gone);
+                        }
+                        CityWorldMod.LOGGER.info("CityWorld: \"{}\" no longer runs a service; its routes are hidden",
+                                spare.has("name") ? spare.get("name").getAsString() : spareId);
                     }
                     sent.add(job);
                 }
