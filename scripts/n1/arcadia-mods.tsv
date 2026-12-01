@@ -102,7 +102,7 @@ copy	spark-1.10.124-neoforge.jar
 copy	tacz-neoforge-1.21.1-1.2.0-hotfix.jar
 copy	taczaddon-1.2.0-hotfix-neoforge-1.21.1.jar
 disabled	tfmg-1.2.0.jar.disabled
-copy	Toadlib-1.3.2-1.21-1.21.1.jar
+skip	Toadlib-1.3.2-1.21-1.21.1.jar
 copy	trainutilities-neoforge-3.1.0.jar
 copy	voltaic-1.21.1-1.2.2.jar
 copy	worldedit-mod-7.3.8.jar
