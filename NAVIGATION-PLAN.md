@@ -970,6 +970,62 @@ old worlds do not matter).
   (bnair's call: back to 100 s, or 67 s) or more track (the bypass tracks bnair suggested).
 - Self-test PASS 232; exact exit/halt check 0 (control 2).
 
+**Round 31 (2026-12-01, mc1.21.1 `1b123ee6` + `9ef8a768`, Arcadia `cityworld-7.4-dev-round31b`): a train dump, platforms shared by load, build/headway/sweep commands, IC cars by command; a bus test.**
+
+- *67 s jams too:* a clean 67 s run (Local every 67 s, IC/ICE every 100 s) held for about 12 minutes, then lost about a
+  minute a minute; after 30 minutes the median train was 2–7 minutes late. The cause was mostly platforms, not the
+  headway. At the central station (Hollowmouth, 3088,-483) a hash of the service picked the through trains' platform:
+  L20, ICE34 and ICE80 all stopped at 1/6 (a train every 28 s), IC67 and ICE69 at 2/5, and 3 stood empty. Five ICE34
+  queued outside platform 6 while its departure board kept saying "due". bnair's "ICE never comes" was also the ICNG
+  resource pack being off: the trains ran but had no model.
+- *`MtrShares`:* a through service's platform is now shared out by load. A Local counts 2, an IC/ICE 1, and a train
+  starting, ending or turning back counts three times over on the innermost platform, which through trains may now
+  use. It is worked out from the plan alone. `ROUTES_REVISION` 31: a working depot is sent again only where a stop's
+  platform changes.
+- *`MtrDump`:* every minute `logs/cityworld-mtr-trains.txt` lists the queues (held trains by the platform they head
+  for), every held train (where, how long, how late), lateness by route and the depots without paths. One summary
+  line a minute goes to `logs/cityworld-mtr-history.log`.
+- *Commands (op):*
+  - `/cityworld trains build <radius> | stop`: every planned service in the area, no player needed.
+  - `/cityworld trains headway <s>`: live, with a clean restart; 0 is the world's own. Kept in
+    `data/cityworld_mtr_headway.txt`.
+  - `/cityworld trains sweep <s...> [Nm]`: each headway from a clean start; it holds when, over the last 5 minutes,
+    p90 lateness is ≤ 120 s and rose ≤ 30 s. The densest that holds is kept.
+  - `/cityworld trains intercity uk|icng|world`: IC/ICE cars switched, sidings updated, depots cleared. Kept in
+    `data/cityworld_mtr_intercity.txt`.
+- *Build in game:* radius 12000 round the hub, 61 stations and 25 depots. Finished in 27 minutes. IC Twin Peaks–Lakeham
+  was left out (no path on MTR's rails).
+- *Build lag:* the build stayed on after it finished, rescanning 12000 blocks every 30 s. It had also asked MTR for 21
+  depots whose paths MTR was still searching 2.5 hours later (time-sliced in `Depot.tick`, found by `jstack`),
+  holding the server at about 4 TPS. MTR has no cancel; a restart drops the searches.
+  - Fix `9ef8a768`: the build stops itself once nothing waits.
+  - Fix `9ef8a768`: a hop check that gives up ("too big") is logged.
+- *Sweep:* after the restart, `sweep 67 50`, 20 minutes each from a clean start (the first sweep's 100 s, run under the
+  build lag, held: p90 at most 19 s).
+  - 67 s holds: over the last 5 minutes p90 at most 43 s, rising 7 s. The latest train was 377 s late; 10 were held
+    over a minute.
+  - 50 s jams: clean for 6 minutes, then the queue grew. Trains held over a minute went 0 → 37, p90 22 → 143 s (rising
+    20 s over the last 5 minutes), the latest 821 s late, and one platform had up to 50 trains waiting for it.
+  - 67 s is kept (`data/cityworld_mtr_headway.txt`): a Local every 67 s, an IC/ICE every 100 s. The setting's
+    default is now 67 too.
+- *Bus test* (headless dev server, the world's level.dat, throwaway probe, not committed). Invisible MTR rails, one
+  lane each way along a real highway: 2282 blocks, 234° of turns, curves up to 14°/10 blocks. A node every 12
+  blocks, at MTR's 16 angles, 2.5 blocks right of the centre line. STCP N12 buses (bnair's `STCP Bus Pack`) every
+  50 s for 9 minutes, traced twice a second:
+  - Lane error median 0.2 blocks, p90 0.5, worst 1.0 between the end U-turns; tight curves median 0.22, worst 0.6.
+  - Never over the centre line. 20 of 4292 samples were 0.1–0.2 over the kerb (whole-block node rounding).
+  - Height ±0.5 on slopes (nodes 12 blocks apart over half-slab steps). Steady 61 km/h, 11 buses, no jams.
+  - MTR needs the return run on the other lane (a bus that reverses over its outbound path gets no path) and at
+    least one rail between a siding and the first stop.
+  - The STCP pack also names `movies22_bp` models that are not installed: the bus may draw only partly in game.
+- *Left over:* 21 depots MTR never finished searching are idle with no path (Baywood, Eastcrest, Frostside,
+  Lakeview 1–4, Longton, Meadminster 1–4, Sandhurst, Sandvale, Station Hill, The Heights 1–4, Twin Peaks 1–2), and
+  Silverdale's is `PATH_NOT_FOUND`. Two station names are used twice (Hollowmouth, Silverdale). L65 Lakefield–Sandton
+  has no rails, and IC Twin Peaks–Lakeham is left out. Next, in bnair's order: bypass stations and the looser
+  Intercity rule; then buses (nodes rounded to half blocks, more nodes on slopes, a loop with a gap rail after the
+  siding).
+- Self-test PASS; exact exit/halt check 0 (control 2).
+
 **Known, left for later** (each is a planning change or rare):
 - A railway candidate can reach past the `touching` pad box, which would leave gaps in its trackbed.
 - A planning failure in `line()`/`planned()` is re-planned by every chunk.
