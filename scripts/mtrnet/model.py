@@ -11,10 +11,12 @@ capacity factor is how far every service could be scaled before the first elemen
 """
 import collections
 import json
+from pathlib import Path
 import re
 import statistics
 
 DWELL = 10  # s, CityWorld's dwell at every call
+POCKET_SIGNAL = 0xF9801D
 
 
 # --- running-time model ---------------------------------------------------------------------------------------------
@@ -130,18 +132,25 @@ def account(net, moves):
     depots = collections.Counter()
     into = collections.defaultdict(lambda: collections.defaultdict(float))  # edge -> previous edge -> rate
     plat_of_edge = {i: pid for pid, es in net.plat_edges.items() for i in es}
+    terminal_platforms = set()
     for m in moves:
-        for station, key, speed, on_platform in net.turns(m.path):
+        for edge, (station, key, speed, on_platform) in zip(net.g.reversals(m.path), net.turns(m.path)):
+            rail = net.g.E[edge].rail
+            dedicated = POCKET_SIGNAL in rail.get('signalColors', ()) and not (on_platform or rail['isSiding'])
+            if edge in plat_of_edge:
+                terminal_platforms.add(plat_of_edge[edge])
             p = pockets.setdefault(key, {'station': station, 'speed': speed, 'platform': on_platform,
+                                         'siding': rail['isSiding'], 'dedicated': dedicated,
                                          'by': collections.Counter()})
             p['by']['%s %s' % (m.kind, m.number)] += m.rate
-        if m.kind == 'depot':
+        depot_out = m.kind == 'depot' and net.g.E[m.path[0]].rail['isSiding']
+        if depot_out:
             depots[m.depot] += m.rate
         if m.kind in ('service', 'depot'):
             v = net.via(m.path)
             for a, b in zip(v, v[1:]):
                 sections[(a, b)][m.number] += m.rate
-        if m.kind == 'service':
+        if m.kind in ('service', 'terminus') or depot_out:
             pid = plat_of_edge.get(m.path[-1])
             if pid:
                 platforms[pid][m.number] += m.rate
@@ -159,11 +168,13 @@ def account(net, moves):
                 m['flows'][a] += r
     out = {
         'pockets': [dict(key=list(k), station=v['station'], speed=v['speed'], on_platform=v['platform'],
+                         siding=v['siding'], dedicated=v['dedicated'],
                          load=round(sum(v['by'].values()), 3), by={a: round(b, 3) for a, b in v['by'].items()})
                     for k, v in pockets.items()],
         'sections': [dict(frm=a, to=b, load=round(sum(c.values()), 3), by={k: round(v, 3) for k, v in c.items()})
                      for (a, b), c in sections.items()],
-        'platforms': [dict(station=net.platform_name(pid)[0], platform=net.platform_name(pid)[1], load=round(sum(c.values()), 3),
+        'platforms': [dict(station=net.platform_name(pid)[0], platform=net.platform_name(pid)[1], platform_id=pid,
+                           reverses_on_platform=pid in terminal_platforms, load=round(sum(c.values()), 3),
                            by={k: round(v, 3) for k, v in c.items()}) for pid, c in platforms.items()],
         'merges': [dict(at=m['at'], node=list(node), speed=m['speed'], load=round(sum(m['flows'].values()), 3),
                         joining=round(sum(m['flows'].values()) - max(m['flows'].values()), 3),
@@ -175,31 +186,73 @@ def account(net, moves):
     return out
 
 
-def capacity_of(caps, kind, element):
+def _capacity_record(caps, kind, element):
     c = caps.get(kind, {})
     if kind == 'pocket':
-        c = c.get(str(element.get('speed')), c.get('default', {}))
-    return c.get('value')
+        if element.get('on_platform') and 'terminal' in c:
+            return c['terminal']
+        if element.get('siding') and 'siding' in c:
+            return c['siding']
+        return c.get(str(_pocket_capacity_speed(caps, element)), c.get('default', {}))
+    if kind == 'platform' and element.get('reverses_on_platform') and 'terminal' in c:
+        return c['terminal']
+    return c
+
+
+def capacity_of(caps, kind, element):
+    return _capacity_record(caps, kind, element).get('value')
+
+
+def _pocket_capacity_speed(caps, element):
+    if element.get('dedicated') and 'pocket_speed' in caps:
+        return caps['pocket_speed']
+    return element.get('speed')
 
 
 def utilisation(caps, loads):
     """Each element's load over its capacity where the capacity is known; the binding element; the system factor."""
-    worst = None
+    ranked = []
+    known = set()
     for kind, unit in (('pockets', 'pocket'), ('sections', 'section'), ('platforms', 'platform'), ('merges', 'merge'),
                        ('depots', 'depot')):
         for e in loads[kind]:
-            cap = capacity_of(caps, unit, e)
+            record = _capacity_record(caps, unit, e)
+            cap = record.get('value')
             if cap:
+                known.add(unit)
                 e['capacity'] = cap
-                e['utilisation'] = round(e['load'] / cap, 3)
-                if worst is None or e['utilisation'] > worst[0]:
-                    worst = (e['utilisation'], unit, e)
-    known = sorted(k for k, v in caps.items() if isinstance(v, dict) and (v.get('value') if k != 'pocket' else any(x.get('value') for x in v.values() if isinstance(x, dict))))
-    return {'capacities_known_for': known,
-            'system_factor': round(1 / worst[0], 3) if worst and worst[0] > 0 else None,
-            'binding': {'kind': worst[1], **{k: worst[2][k] for k in worst[2] if k in ('station', 'frm', 'to', 'at', 'platform', 'depot', 'load', 'capacity', 'utilisation')}} if worst else None}
+                ratio = e['load'] / cap
+                e['capacity_status'] = record.get('status')
+                e['utilisation'] = round(ratio, 3)
+                if unit == 'pocket':
+                    e['capacity_speed'] = _pocket_capacity_speed(caps, e)
+                identity = ('key', 'station', 'speed', 'capacity_speed', 'frm', 'to', 'at', 'platform', 'platform_id', 'depot')
+                ranked.append((ratio, {'kind': unit, **{k: e[k] for k in identity if k in e},
+                                       'load': e['load'], 'capacity': cap, 'capacity_status': e['capacity_status'],
+                                       'utilisation': e['utilisation']}))
+    ranked.sort(key=lambda row: -row[0])
+    worst = ranked[0][0] if ranked else 0
+    return {'capacities_known_for': sorted(known),
+            'system_factor': round(1 / worst, 3) if worst > 0 else None,
+            'binding': ranked[0][1] if ranked else None,
+            'top_utilisation': [e for _, e in ranked[:10]]}
+
+
+def capacity_summary(util, local_headway_s):
+    """Summarise the proportional-scaling limit at the planned service mix."""
+    binding = util['binding']
+    return {'binding': binding, 'system_factor': util['system_factor'], 'top_utilisation': util['top_utilisation'],
+            'implied_local_headway_s': round(local_headway_s * binding['load'] / binding['capacity'], 1)
+            if util['system_factor'] else None}
 
 
 def load_caps(path):
-    with open(path, encoding='utf8') as f:
-        return json.load(f)
+    path = Path(path)
+    with path.open(encoding='utf8') as f:
+        caps = json.load(f)
+    if 'capacity_profile' in caps:
+        profile = caps['capacity_profile']
+        with (path.parent / profile['base']).open(encoding='utf8') as f:
+            caps = json.load(f)
+        caps['pocket_speed'] = profile['pocket_speed']
+    return caps

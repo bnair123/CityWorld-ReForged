@@ -1,0 +1,11 @@
+{
+  "_about": "Round 34 (5c8410bf) on the round 33 save. Pass this file as both --scenarios and --caps to apply the 80 km/h capacity profile. Drop the six Intercities with traced intermediate turn-backs, including IC32 at Shorewick. Their depot movements are removed with their services. Paths and depot siding assignments come from the round 33 save.",
+  "world": "BypassCity",
+  "capacity_profile": {"base": "../capacities.json", "pocket_speed": 80},
+  "scenarios": [
+    {
+      "name": "BypassCity round 34",
+      "ops": [{"op": "drop", "services": ["IC15", "IC26", "IC32", "IC50", "IC60", "IC81"]}]
+    }
+  ]
+}

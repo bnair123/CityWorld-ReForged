@@ -1,14 +1,22 @@
 {
-  "_about": "Capacity of each element kind, a minute. value null = not measured yet (the model then reports load only). Replace estimates with measurements from the layer-1 element tests (docs/NETWORK-MEASUREMENT.md on master).",
+  "_about": "Capacity per minute. A null value leaves an element out of the system factor. N1 field measurements apply to the recorded layout and service mix. The isolated element tests can establish transferable ceilings.",
   "pocket": {
-    "40": {"value": 2.7, "unit": "turns/min", "status": "estimate",
-           "source": "BypassCity 2026-12-01: pockets at about 2.7 turns/min (running headways) kept services 8-23 s late; Foxhurst/Mill Town/Shorewick at 3.4-4.3 did not. Test T1 replaces it."},
+    "40": {"value": 3.1, "unit": "turns/min", "status": "measured",
+           "source": "2026-12-01 BypassCity round 33, run/n1-no-toadlib N1 telemetry. Mill Town 40 km/h pocket (-9408,66,1673) to (-9312,66,1673), 33 s and 29 s Local steps, minutes 10–20 of each step. 31 reversals per step, with a subsequent user of the pocket waiting during 8 and 6 of those reversals. This is the repeated field throughput under contention, subject to spillback and missed dispatches.",
+           "run": "2026-12-01/n1-no-toadlib", "steps_s": [33, 29], "n": 62},
     "80": {"value": 3.1, "unit": "turns/min", "status": "estimate",
-           "source": "40 km/h value scaled by the measured turn-back hop time, 31.7 s at 40 km/h against 27.4 s at 80 km/h (16 hops, game against dev server, 2026-12-01). Test T1 replaces it."}
+           "source": "Original 2.7 turns/min estimate scaled by turn-back hop times of 31.7 s at 40 km/h and 27.4 s at 80 km/h, game against dev server, 2026-12-01. No saturated 80 km/h pocket in N1.",
+           "run": "2026-12-01/game and dev", "steps_s": [], "n": 16},
+    "terminal": {"value": null, "unit": "turns/min", "status": "unmeasured", "source": "Terminal-platform reversal requires a separate T1 profile."},
+    "siding": {"value": null, "unit": "turns/min", "status": "unmeasured", "source": "Siding reversals are outside the dedicated pocket profile."}
   },
   "section": {"value": null, "unit": "trains/min one way", "status": "unmeasured", "lower_bound": 3.3,
-              "source": "3.3 trains/min each way ran without holds on Ravenridge-Stoneport (2026-12-01). Test T2."},
-  "platform": {"value": null, "unit": "calls/min", "status": "unmeasured", "source": "Test T3."},
-  "merge": {"value": null, "unit": "trains/min through the merge", "status": "unmeasured", "source": "Test T4."},
-  "depot": {"value": null, "unit": "depot runs/min (out and back)", "status": "unmeasured", "source": "Test T5."}
+              "source": "3.3 trains/min each way ran without holds on Ravenridge-Stoneport (2026-12-01). N1 call-to-call hops measure throughput. T2 measures a section ceiling."},
+  "platform": {"value": 6.67, "unit": "calls/min", "status": "estimate",
+               "source": "2026-12-01 BypassCity round 33, run/n1-no-toadlib, 29 s Local step, minutes 10–20. Ravenridge P1 completed 29 calls, with 8.5 s median and 9.0 s p90 arrive-to-depart. 60 / 9.0 is a dwell-only ceiling proxy for through platforms. Approach and rear clearance are excluded.",
+               "run": "2026-12-01/n1-no-toadlib", "steps_s": [29], "n": 29,
+               "terminal": {"value": null, "unit": "calls/min", "status": "unmeasured", "source": "Terminal reversals and clearance require a separate T3 profile."}},
+  "merge": {"value": null, "unit": "trains/min through the merge", "status": "unmeasured", "source": "N1 events do not identify clearance and waiting by merge branch. Test T4."},
+  "depot": {"value": null, "unit": "depot runs/min (out and back)", "status": "unmeasured",
+             "source": "N1 depot_out counts activations. T5 needs an exit crossing, offered slots and evidence of exit contention."}
 }

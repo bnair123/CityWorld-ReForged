@@ -215,6 +215,14 @@ def cmd_sweep(a):
 
 def cmd_telemetry(a):
     import telemetry
+    if a.steps:
+        with open(a.steps, encoding='utf8') as f:
+            steps = [json.loads(line) for line in f if line.strip()]
+        reports = telemetry.measure_steps(a.files, steps, a.warmup, a.minutes)
+        _write(a.out, 'telemetry-steps.json', {'steps': reports})
+        return
+    if a.warmup or a.minutes is not None:
+        raise ValueError('--warmup and --minutes require --steps')
     meta, events, samples = telemetry.read(a.files)
     rep = telemetry.measure(meta, events)
     rep['samples'] = samples
@@ -273,6 +281,9 @@ def main(argv=None):
     sp.add_argument('--out', default='mtrnet-out')
     sp = sub.add_parser('telemetry', help='per-element measurements from cityworld-mtr-telemetry*.jsonl files or a logs folder')
     sp.add_argument('files', nargs='+')
+    sp.add_argument('--steps', help='JSONL ledger with start_wall_ms and end_wall_ms per step')
+    sp.add_argument('--warmup', type=float, default=0, metavar='MIN', help='skip this much of each ledger step')
+    sp.add_argument('--minutes', type=float, metavar='MIN', help='limit each post-warmup ledger window')
     sp.add_argument('--out', default='mtrnet-out')
     sp = sub.add_parser('collect', help='poll MTR departures and the CityWorld dump into a run folder (read-only)')
     sp.add_argument('--api', action='append', required=True, help='label=base URL, repeatable')
@@ -282,15 +293,15 @@ def main(argv=None):
     sp.add_argument('--every', type=int, default=60)
     sp.add_argument('--routes-every', type=int, default=600)
     a = p.parse_args(argv)
-    if a.cmd == 'sweep':
+    if a.cmd in ('sweep', 'telemetry'):
         try:
-            cmd_sweep(a)
+            (cmd_sweep if a.cmd == 'sweep' else cmd_telemetry)(a)
         except (OSError, ValueError, KeyError, TypeError) as error:
-            sp = sub.choices['sweep']
+            sp = sub.choices[a.cmd]
             sp.error(str(error))
         return
     {'baseline': cmd_baseline, 'scenarios': cmd_scenarios, 'clockface': cmd_clockface, 'series': cmd_series,
-     'telemetry': cmd_telemetry, 'collect': cmd_collect}[a.cmd](a)
+     'collect': cmd_collect}[a.cmd](a)
 
 
 if __name__ == '__main__':
