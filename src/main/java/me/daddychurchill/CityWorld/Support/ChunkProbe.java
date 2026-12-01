@@ -1486,6 +1486,12 @@ public final class ChunkProbe {
             CityWorldMod.LOGGER.warn("PROBE: dimension {} generator {}", level.dimension().location(),
                     level.getChunkSource().getGenerator().getClass().getSimpleName());
             int cx, cz;
+            if (spec.startsWith("hubkit")) {
+                // -Dcityworld.probe=hubkit -Dcityworld.hubKit=<kit>: the central station's kit, built and checked
+                HubKitProbe.run(server, level);
+                CityWorldMod.LOGGER.warn("PROBE complete — the server is still running; stop it yourself.");
+                return;
+            }
             if (spec.startsWith("survey:end")) {
                 surveyEnd(level);
                 return;

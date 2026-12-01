@@ -306,6 +306,13 @@ public final class MtrServices {
         if (kind == Kind.INTERCITY && (rw.looseIntercity() ? stops < 2 || stops == calls.size()
                 : stops < 3 || stops == calls.size()))
             return null;
+        // no Intercity turning back partway (7.4 round 34): a slow detour, and the station's one pocket is busy enough
+        // with its Locals (BypassCity's IC32 went Downtown - Shorewick - back past Maplehaven to Springmouth, 426 s
+        // against 250 s by Westley, its turns a third of Shorewick's 3.7 a minute)
+        if (kind == Kind.INTERCITY && !rw.intercityTurnBack())
+            for (int i = 1; i < calls.size() - 1; i++)
+                if (calls.get(i).turnsBack())
+                    return null;
         long id = 0x5357_4943L ^ (kind.ordinal() + 1) * 0x9E3779B97F4A7C15L;
         for (Call c : calls)
             id = mix(id ^ Railways.key(c.hub().site()));

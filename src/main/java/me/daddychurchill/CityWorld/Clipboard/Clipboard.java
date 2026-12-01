@@ -219,7 +219,7 @@ public final class Clipboard {
     }
 
     /** Pick a reader by file extension: native {@code .nbt}, WorldEdit {@code .schem}, or legacy. */
-    private static StructureTemplate readTemplate(String fileName, InputStream data, HolderGetter<Block> blocks,
+    public static StructureTemplate readTemplate(String fileName, InputStream data, HolderGetter<Block> blocks,
             boolean keepAir) throws IOException {
         String lower = fileName.toLowerCase(Locale.ROOT);
         if (lower.endsWith(".nbt")) {
