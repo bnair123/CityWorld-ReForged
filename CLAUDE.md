@@ -30,6 +30,7 @@ All paths are on master.
 | File | Read when |
 |---|---|
 | `NAVIGATION-PLAN.md` | **this fork's current state and next steps**: the Navigator mod and the 7.4 transit work (metro, MTR services and depots, stations, cable car, ferries parked, review rounds). Docs commits for `mc1.21.1` land here. |
+| `docs/NETWORK-MEASUREMENT.md` | measuring the transit network as a system: capacity (pockets, platforms, sections, merges, depots), passenger journey time, clock-face goal, the Measure/Plan/Build layers, `scripts/mtrnet` (model, scenarios, collector) and the element tests. |
 | `PORTING.md` | upstream design notes, measurements and API notes ("Resume here" sections, up to 7.3). |
 | `TRAINS-PLAN.md` | the upstream subway trains (Railcraft, Slash Rails, Choo Choo, electric line). |
 | `docs/DEBUGGING.md` | probing/measuring worldgen, chasing a hang or a silent failure, placing furniture or wall pieces. |

@@ -893,6 +893,16 @@ old worlds do not matter).
   Where no place is clear the first is still taken (not counted).
 - Self-test PASS 232; jar scan 0 (control 2). Not run in game.
 
+**Network measurement, layer 1 (2026-12-01, branch `t3/network-measurement`, mc1.21.1 1f345fc6).** The plan is in
+`docs/NETWORK-MEASUREMENT.md` and the element tests are designed in `docs/ELEMENT-TESTS.md`. The work goes in three
+layers: Measure, Plan (rewrite the planning layer of `MtrServices` against the model) and Build (throats and turn-backs,
+then a clock-face timetable). Two things exist so far:
+- `scripts/mtrnet`: a read-only model of loads and capacity for every element, journey times, scenarios, a clock-face
+  fit and a collector. It reproduces the BypassCity corridor review.
+- `MtrTelemetry`: opt-in, `-Dcityworld.mtrTelemetry=<ticks>`; not compiled yet.
+
+Next is the N1 headway sweep on a copy of BypassCity, then T1 (pockets). Both wait for a free JVM.
+
 **Known, left for later** (each is a planning change or rare):
 - A railway candidate can reach past the `touching` pad box, which would leave gaps in its trackbed.
 - A planning failure in `line()`/`planned()` is re-planned by every chunk.
