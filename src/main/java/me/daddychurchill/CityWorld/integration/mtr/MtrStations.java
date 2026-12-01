@@ -1068,8 +1068,14 @@ public final class MtrStations {
         }
         if (ticks % 1200 == 620)
             sweepTick(server);
-        if (ticks % 6000 == 1000 && build != null)
-            CityWorldMod.LOGGER.info("CityWorld: {}", buildStatus().replace("\n", ";"));
+        if (ticks % 6000 == 1000 && build != null) {
+            String status = buildStatus();
+            CityWorldMod.LOGGER.info("CityWorld: {}", status.replace("\n", ";"));
+            // done: every depot of the area sent and no track left to send, so the area is no longer scanned (round
+            // 31's build went on rescanning 12000 blocks every 30 s after it had finished)
+            if (status.contains(": 0 depot(s) still waiting") && RAILS.isEmpty())
+                CityWorldMod.LOGGER.info("CityWorld: {}", stopBuild().replace("Stopped building", "Finished building"));
+        }
         boolean routesDue = ticks % 600 == 320 && (!ROUTE_JOBS.isEmpty() || !railsSince.isEmpty() || !NUMBER_JOBS.isEmpty()
                 || !METRO_JOBS.isEmpty() || !CABLE_JOBS.isEmpty());
         // the platforms for linking departure boards: listed while routes are made, so after a reload (every route
@@ -1774,8 +1780,14 @@ public final class MtrStations {
                                 if (!RAILS.isEmpty() || !failingAwhile(splitDepot(job.depotId(), r)))
                                     later = true;
                                 noPath[r] = true;
-                            } else
+                            } else {
                                 FAILING_SINCE.remove(splitDepot(job.depotId(), r));
+                                if (ok == null)
+                                    // the check gave up on a big network; MTR's own search may then run for hours
+                                    // (round 31: 21 depots of a build kept the server at 4 ticks a second)
+                                    CityWorldMod.LOGGER.info("CityWorld: {} Depot's service {}: too big to check its hops "
+                                            + "on MTR's rails; sent unchecked", job.city(), r + 1);
+                            }
                         }
                     if (later)
                         { waits(job, RAILS.isEmpty() ? "a hop has no path on MTR's rails (left out after a minute)" : "track is still being sent to MTR"); continue; }
