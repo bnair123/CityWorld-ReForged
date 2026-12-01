@@ -1026,6 +1026,55 @@ old worlds do not matter).
   siding).
 - Self-test PASS; exact exit/halt check 0 (control 2).
 
+**Round 32 (2026-12-01, mc1.21.1 `d9ba8c1e`, Arcadia `cityworld-7.4-dev-round32`): bypass stations with turn-back pockets; a looser Intercity rule.**
+
+- *Why:* round 31's sweep kept 67 s; 50 s jammed. MTR fixes a route's platforms in advance and a train that does not
+  stop at a station still runs over a platform track there, so a fast train caught a Local and waited behind it at
+  every station; a train ending or turning back stood on the innermost platform to reverse and left over a rail
+  across the other direction's track.
+- *Bypass stations* (new world stamp `MADE_WITH_BYPASS` 78; setting `transit.bypassStations`, by world): a through
+  station with lines at both ends gets one more pair of tracks in its middle with no platform (pairs rounded up to
+  an odd count plus one: 2 → 3, 3 or 4 → 5, the central station's 6 → 7). The islands beside them have a fence, not an
+  edge, on the through side; platform numbers skip them. MTR (`MtrRails.planBypass`): the through tracks run
+  straight trunk to trunk, so a train that does not stop takes them (MTR's path is the shortest) and passes one at a
+  platform.
+- *Turn-back pockets* where trains may end or turn back (a city of 400 blocks or more, or three lines or more): past
+  each end of the platforms the platform tracks join their own through track (over 32–112 blocks), the through
+  tracks spread to 4 either side, and a pocket a platform long lies between them, a turn-back rail in one signal
+  block (orange) with its ways in and out. A train ending there unloads at a platform on its side, runs forward over
+  its own through track into the pocket, reverses (MTR's siding path finder reverses onto a `canTurnBack` rail) and
+  comes out over the other through track to a platform on the other side (`MtrStations.pocketPlatforms`): a turn-back
+  on the way is two stops each way. Every platform there is shared out by load (`MtrShares`), as through trains are.
+  The hop check (`MtrPaths`) now reverses on a turn-back rail as MTR does. Stations without pockets keep the
+  innermost platform's turn-back, its rail now crossing the through tracks.
+- *Looser Intercity* (setting `transit.looseIntercity`, by world; only what MTR is given): an Intercity also runs
+  where it calls at only its two ends, as long as it passes a station (before: three calls or more), and calls at
+  junctions of three lines in cities of 400 blocks or more, unless calling there would leave it nothing to pass (a
+  three-station line through a junction lost its Intercity that way). Measured on BrandestNewestDay's plan (12000 round
+  the origin, 62 stations, 22 depots either way): 23 Intercities strict, 25 loose; of the 47 Locals, 7 have no fast
+  train on any hop, six of them two-station runs with nothing to pass.
+- *Build on a new world:* `/cityworld trains build` refused to start where nothing had been offered to MTR yet (a
+  new world, nobody near a station): MTR's handle was made only when work was queued. Commands now make it.
+- *Paths:* an offline check (a scratch script, not committed) of every bypass station's rails as MTR's siding path finder runs them (through
+  way takes no platform, every platform reached from the entry and reaching the exit, every turn from one side to the
+  other): 62 of 62 clean (a positive control, the first draft with `straight()` swapping speeds when laid from the far
+  end, flagged 62 of 62; fixed). MTR's own `RailMath` accepts every S-curve we lay (offsets 2–34 over 16–112 blocks).
+- *Measured* (headless dev server, BrandestNewestDay's level.dat on a fresh world, `trains build 8000` round the
+  central station 3040 -1024, then `sweep 67 50 20m`; the control is the same build on today's layout, strict
+  Intercity):
+
+  | | 67 s | 50 s |
+  |---|---|---|
+  | bypass + pockets | holds: p90 ≤ 7 s, latest 41 s, 0 held over a minute | **holds**: p90 ≤ 14 s, latest 44 s, 0 held |
+  | today's layout | holds: p90 ≤ 30 s, latest 67 s, 0 held | jams: p90 214 s rising 115 s, latest 594 s, 11 held |
+
+  At 50 s minute 20: bypass 230 trains on routes, 2 held between stops; today's 292, 70 held between stops (trains
+  stuck in queues stay out longer, so the control has more out). The bypass build left out only IC Twin Peaks–Lakeham
+  (as before); the control also left out 5 services and 4 depots waited for a path.
+- *Platform swaps* (the hop check swapping an outer platform for the next one in, 5 in the bypass build) happen on
+  today's layout too, at the same stations: not the bypass's doing; left for later.
+- Self-test PASS (232 checks); exact exit/halt check 0 (control 2).
+
 **Known, left for later** (each is a planning change or rare):
 - A railway candidate can reach past the `touching` pad box, which would leave gaps in its trackbed.
 - A planning failure in `line()`/`planned()` is re-planned by every chunk.

@@ -603,6 +603,19 @@ installed on every player's client). Give its car ids, its car length and where 
 Leave a kind out to keep its default. The setting changes only services MTR has not been given yet: a depot CityWorld has
 already filled keeps its trains (change those in MTR's depot screen).
 
+`transit` is a group beside `railways` *(7.4 round 32, the 1.21.1 line so far)*: how stations are laid out for trains
+that pass each other, and which fast trains run. Both are **on in a world made with round 32 or later** (stamped 78)
+and off in an older one.
+
+```json
+"cities": { "transit": { "bypassStations": true, "looseIntercity": true } }
+```
+
+| Setting | Default | What it does |
+|---|---|---|
+| `bypassStations` | *by world* | A through station gets two tracks through its middle with no platform. With **Minecraft Transit Railway** a train that doesn't stop there runs straight through on them and passes a train standing at a platform, which before had to wait behind it. The platforms sit on loops either side. Where trains may end or turn back (a city of 400 blocks or more, or three lines or more), a turn-back pocket lies past each end of the platforms, between the through tracks: a train ending there unloads, pulls forward into the pocket, reverses, and comes out to a platform on the other side, so it never blocks a platform while it turns. Such stations are longer (about 550 blocks from throat to throat with the default `stationLength`, against about 220) and one pair of tracks wider. **It moves stations: never turn it on in a world whose stations are already built.** |
+| `looseIntercity` | *by world* | With **Minecraft Transit Railway**: an Intercity also runs where it would call at only its two ends, as long as it passes at least one station (before, it needed three calls). It also calls at junctions of three lines or more in cities of 400 blocks or more, unless that would leave it no station to pass. Only what MTR is given changes, so an older world may turn it on, but without bypass stations the extra fast trains queue behind the Locals on the same track. |
+
 `oceans` is a group of its own:
 
 ```json
