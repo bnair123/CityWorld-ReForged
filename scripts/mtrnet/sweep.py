@@ -139,6 +139,23 @@ def route_topology(run):
     return [], {}, None
 
 
+def read_timetables(run, rows):
+    by_id, by_name = defaultdict(list), defaultdict(list)
+    for row in rows:
+        for name, data in row.get('departures', {}).items():
+            by_name[name].append(data['departures_per_day'])
+        tick = row['time'].split()[1].replace(':', '')
+        try:
+            with gzip.open(run / 'departures' / f'{tick}.json.gz', 'rt', encoding='utf8') as stream:
+                records = json.load(stream)['data']['departures']
+        except (EOFError, OSError, ValueError):
+            continue  # Raw timetable unavailable; use the collector's summary.
+        for entry in records:
+            by_id[entry['id']].append(sum(len(group['departures']) for group in entry['departures']))
+    return ({key: median(counts) for key, counts in by_id.items()},
+            {key: median(counts) for key, counts in by_name.items()})
+
+
 def read_telemetry(paths, dimension):
     files = set()
     for path in map(Path, paths):
@@ -147,6 +164,7 @@ def read_telemetry(paths, dimension):
         raise ValueError('no cityworld-mtr-telemetry*.jsonl files found')
 
     platforms = {}
+    depots = {}
     samples = set()
     events = []
     period = 0
@@ -156,7 +174,10 @@ def read_telemetry(paths, dimension):
             if kind == 'meta':
                 period = max(period, record.get('period', 0))
                 for p in record.get('platforms', []):
-                    platforms[(p.get('dim'), p['id'])] = (p.get('station'), p.get('name'))
+                    platforms[p.get('dim'), p['id']] = (p.get('station'), p.get('name'), p.get('ends'))
+                for depot in record.get('depots', []):
+                    if dimension is None or depot.get('dim') == dimension:
+                        depots[depot.get('dim'), depot['id']] = depot
             elif dimension is None or record.get('dim') == dimension:
                 if kind == 'sample':
                     samples.add(record['wall'])
@@ -164,13 +185,13 @@ def read_telemetry(paths, dimension):
                     events.append(record)
                     if kind == 'arrive' and record.get('station'):
                         platforms.setdefault((record.get('dim'), record['platform']),
-                                             (record['station'], record.get('platformName')))
+                                             (record['station'], record.get('platformName'), None))
     events.sort(key=lambda event: event['wall'])
-    return platforms, sorted(samples), events, max(5000, period * 200)
+    return platforms, depots, sorted(samples), events, max(5000, period * 200)
 
 
 def telemetry_elements(platforms, events, start, end):
-    calls, turns, holds = Counter(), Counter(), Counter()
+    arrivals, turns, holds = [], Counter(), Counter()
     open_holds = {}
     for event in events:
         wall = event['wall']
@@ -188,8 +209,7 @@ def telemetry_elements(platforms, events, start, end):
                     holds[platform] += event['seconds'] * overlap / (wall - began)
         elif start <= wall < end:
             if kind == 'arrive':
-                key = dim, event['platform']
-                calls[(event.get('route'), key)] += 1
+                arrivals.append(event)
             elif event.get('rail'):
                 turns[(dim, tuple(event['rail']))] += 1
     for began, platform in open_holds.values():
@@ -197,8 +217,8 @@ def telemetry_elements(platforms, events, start, end):
         if overlap > 0:
             holds[platform] += overlap / 1000
     minutes = (end - start) / MINUTE
-    return calls, [
-        {'dimension': key[0], 'platform': platform_label(*platforms.get(key, (None, None))) or key[1],
+    return arrivals, [
+        {'dimension': key[0], 'platform': label_for_key(platforms, key),
          'station': platforms.get(key, (None, None))[0], 'total_s': round(seconds, 1)}
         for key, seconds in holds.most_common()
     ], [
@@ -207,66 +227,208 @@ def telemetry_elements(platforms, events, start, end):
     ]
 
 
-def delivery(rows, step, topology, platforms, calls, start, end):
+def label_for_key(platforms, key):
+    return platform_label(*platforms.get(key, (None, None, None))[:2]) or key[1]
+
+
+def route_name(entry):
+    return entry.get('number') or entry['name']
+
+
+def route_circuits(routes, depots):
+    # One depot dispatch runs all of its route IDs in order, at the same rate.
+    by_id = {int(entry['id'], 16): entry for entry in routes}
+    circuits = defaultdict(list)
+    for depot in depots.values():
+        unsigned_ids = (route_id % (1 << 64) for route_id in depot.get('routeIds', []))
+        route_ids = tuple(route_id for route_id in unsigned_ids if route_id in by_id)
+        if route_ids:
+            circuits[route_ids].append(depot)
+    # Older telemetry has no depot order. Keep each map entry independent.
+    if not depots:
+        for entry in routes:
+            circuits[int(entry['id'], 16),].extend(
+                {'name': name} for name in set(entry.get('depots', [])))
+    return [(assigned, [by_id[route_id] for route_id in route_ids])
+            for route_ids, assigned in circuits.items() if assigned]
+
+
+def call_path(entries, platforms, stations, dimension):
+    by_name = defaultdict(list)
+    for key, (station, name, _) in platforms.items():
+        if dimension is None or key[0] == dimension:
+            by_name[station, name].append(key)
+
+    path = []
+    unresolved = set()
+    elapsed = 0
+    previous_key = None
+    for entry in entries:
+        durations = iter(entry.get('durations', []))
+        for stop in entry['stations']:
+            arrival_offset = elapsed
+            # Do not assume time for dwell or for the connection between route entries.
+            elapsed += max(0, next(durations, 0) or 0)
+            if stop.get('dwellTime', 1) <= 0:
+                previous_key = None
+                continue
+            station, name = stations.get(stop['id'], stop['id']), stop.get('name')
+            candidates = by_name[station, name]
+            duplicate_name = len(candidates) > 1
+            if len(candidates) > 1 and all(axis in stop for axis in 'xyz'):
+                position = [stop[axis] for axis in 'xyz']
+                candidates = [key for key in candidates if platforms[key][2] is not None
+                              and all(abs(2 * x - a - b) <= 1 for x, a, b in
+                                      zip(position, platforms[key][2][:3], platforms[key][2][3:]))]
+            key = candidates[0] if len(candidates) == 1 else (
+                dimension, platform_label(station, name))
+            call = route_name(entry), key
+            if duplicate_name and len(candidates) != 1:
+                unresolved.add(call)
+            # Adjacent entries using the same physical platform share one dwell.
+            # MTR's route label on that dwell is the onward service.
+            if previous_key == key:
+                path[-1] = (*call, path[-1][2])
+            else:
+                path.append((*call, arrival_offset))
+            previous_key = key
+    return path, unresolved
+
+
+def policy_rate(step, entry):
+    # Legacy collector fallback when a numbered CityWorld route has no published count.
+    route = route_name(entry)
+    if step['frequency'] and re.fullmatch(r'(L|IC|ICE)\d+', route):
+        frequency = step['frequency']
+        if route.startswith('I'):
+            # Match MtrStations: round to a headway in seconds, then back to a frequency.
+            intercity_headway = math.floor(200 / ((frequency + 1) // 2) + 0.5)
+            frequency = math.floor(200 / intercity_headway + 0.5)
+        return 60 * frequency / 200
+    return None
+
+
+def delivery(timetables, step, topology, telemetry_platforms, depots, arrivals, start, end):
     routes, stations, dimension = topology
-    daily = defaultdict(list)
-    for row in rows:
-        for route, data in row.get('departures', {}).items():
-            daily[route].append(data['departures_per_day'])
-
-    directions = defaultdict(list)
-    for route in routes:
-        if route.get('depots'):
-            directions[route.get('number') or route['name']].append(route)
-    platform_keys = {platform_label(*names): key for key, names in platforms.items()
-                     if dimension is None or key[0] == dimension}
-    expected_rates = Counter()
-    frequency = step['frequency']
-    for route in sorted(daily.keys() | directions.keys() | {r for r, _ in calls if r}):
-        entries = directions[route]
-        n_directions = len(entries) or 1
-        if frequency and re.fullmatch(r'(L|IC|ICE)\d+', route):
-            rate = 60 * (frequency if route.startswith('L') else (frequency + 1) // 2) / 200
-        elif daily[route]:
-            rate = median(daily[route]) / DAY_MINUTES / n_directions
-        else:
-            continue
-
-        if entries:
-            for entry in entries:
-                for stop in entry['stations']:
-                    name = platform_label(stations.get(stop['id'], stop['id']), stop.get('name'))
-                    key = platform_keys.get(name, (dimension, name))
-                    expected_rates[route, key] += rate
-        else:
-            observed = [key for r, key in calls if r == route]
-            # If a scheduled route is absent, its rate gives a minimum expected call count.
-            for key in observed or [(dimension, None)]:
-                expected_rates[route, key] = rate
-
+    daily_by_id, daily_by_name = timetables
     minutes = (end - start) / MINUTE
+    reset = step.get('start_wall_ms') if step['frequency'] else None
+    expected = defaultdict(list)
+    candidates, final_at_yard = defaultdict(set), defaultdict(set)
+    unresolved = set()
+    circuits = route_circuits(routes, depots)
+    active_ids = {entry['id'] for _, entries in circuits for entry in entries}
+    entry_counts = Counter(route_name(entry) for entry in routes if entry['id'] in active_ids)
+    circuit_counts = Counter(route_id for _, entries in circuits
+                             for route_id in {entry['id'] for entry in entries})
+    for assigned, entries in circuits:
+        # Continuous movement modes do not have a map departure timetable.
+        if entries[0].get('type', '').startswith('cable_car'):
+            continue
+        path, ambiguous = call_path(entries, telemetry_platforms, stations, dimension)
+        unresolved.update(ambiguous)
+        if not path:
+            continue
+        published = [daily_by_id[entry['id']] for entry in entries
+                     if entry['id'] in daily_by_id and circuit_counts[entry['id']] == 1]
+        summary = [daily_by_name[route_name(entry)] / entry_counts[route_name(entry)]
+                   for entry in entries
+                   if route_name(entry) in daily_by_name and circuit_counts[entry['id']] == 1]
+        if published:
+            # Each direction exports the same dispatches at its last stop. The
+            # endpoint projections can differ near the edges of the 24-hour export.
+            rate, source = max(published) / DAY_MINUTES, 'published timetable'
+        elif summary:
+            rate, source = max(summary) / DAY_MINUTES, 'collector summary'
+        else:
+            rate, source = policy_rate(step, entries[0]), 'headway policy'
+            if rate is not None:
+                rate *= len(assigned)
+        for route, key, offset in path:
+            available = minutes if reset is None else max(0, end - max(start, reset + offset)) / MINUTE
+            expected[route, key].append((rate, source, available))
+            for depot in assigned:
+                candidates[depot['name'], key].add(route)
+        if path[0][1] == path[-1][1]:
+            # Finite runs can stop on the same platform both leaving and returning to
+            # the yard. The return can have no route label as there is no onward stop.
+            route, key, _ = path[-1]
+            for depot in assigned:
+                if not depot.get('repeatInfinitely'):
+                    final_at_yard[depot['name'], key].add(route)
+
+    counts, unmatched = Counter(), Counter()
+    for event in arrivals:
+        key = event.get('dim'), event['platform']
+        route = event.get('route')
+        depot_key = event.get('depot'), key
+        options = candidates.get(depot_key, set())
+        if not route:
+            inferred = final_at_yard.get(depot_key, options)
+            if len(inferred) == 1:
+                route = next(iter(inferred))
+        if routes and route not in options:
+            unmatched[route, key] += 1
+        else:
+            counts[route, key] += 1
+
+    if not routes:
+        observed = defaultdict(set)
+        for route, key in counts:
+            if route:
+                observed[route].add(key)
+        for route in observed.keys() | daily_by_name.keys():
+            if route in daily_by_name:
+                rate, source = daily_by_name[route] / DAY_MINUTES, 'collector summary'
+            else:
+                rate, source = policy_rate(step, {'name': route}), 'headway policy'
+            for key in observed[route] or [(dimension, None)]:
+                expected[route, key].append((rate, source, minutes))
+
     delivered = []
-    for (route, key), rate in expected_rates.items():
-        observed = calls[route, key]
-        scheduled = rate * minutes
+    for route, key in expected.keys() | counts.keys() | unmatched.keys():
+        rates = expected.get((route, key), [])
+        missing = any(rate is None for rate, _, _ in rates)
+        known = bool(rates) and not missing and (route, key) not in unresolved
+        outside_path = unmatched[route, key]
+        observed = counts[route, key] if rates else counts[route, key] + outside_path
+        scheduled = sum(rate * available for rate, _, available in rates) if known else None
+        full_window = sum(rate * minutes for rate, _, _ in rates) if known else None
+        matches = scheduled - observed <= 1 + 1e-9 and observed - full_window <= 1 + 1e-9 if known else None
         delivered.append({
-            'route': route, 'dimension': key[0],
-            'platform': platform_label(*platforms.get(key, (None, None))) or key[1],
-            'calls': observed, 'scheduled_calls': round(scheduled, 3),
-            'calls_per_min': round(observed / minutes, 3), 'scheduled_per_min': round(rate, 3),
-            'within_one_train': abs(observed - scheduled) <= 1 + 1e-9,
+            'route': route, 'dimension': key[0], 'platform_id': key[1] if isinstance(key[1], int) else None,
+            'platform': label_for_key(telemetry_platforms, key), 'calls': observed,
+            'calls_per_min': round(observed / minutes, 3),
+            'scheduled_calls': round(scheduled, 3) if known else None,
+            'scheduled_per_min': round(scheduled / minutes, 3) if known else None,
+            'steady_state_scheduled_calls': round(full_window, 3) if known else None,
+            'schedule_sources': sorted({source for _, source, _ in rates}) if known else [],
+            'within_one_train': matches,
+            'schedule_missing': missing,
+            'platform_ambiguous': (route, key) in unresolved,
+            'calls_outside_topology': outside_path,
         })
-    # Expose unscheduled observed calls too. Unknown schedules do not count as a mismatch.
-    for (route, key), observed in calls.items():
-        if (route, key) not in expected_rates:
-            delivered.append({
-                'route': route, 'dimension': key[0],
-                'platform': platform_label(*platforms.get(key, (None, None))) or key[1],
-                'calls': observed, 'calls_per_min': round(observed / minutes, 3),
-                'scheduled_calls': None, 'scheduled_per_min': None, 'within_one_train': None,
-            })
-    delivered.sort(key=lambda row: (str(row['route']), str(row['platform'])))
-    return delivered
+    return sorted(delivered, key=lambda row: (str(row['route']), str(row['platform']), str(row['platform_id'])))
+
+
+def delivery_summary(calls):
+    by_route = defaultdict(list)
+    for call in calls:
+        if call['scheduled_calls'] is not None:
+            by_route[call['route']].append(call)
+
+    def totals(rows):
+        return {
+            'delivered': sum(row['calls'] for row in rows),
+            'scheduled': round(sum(row['scheduled_calls'] for row in rows), 3),
+            'steady_state_scheduled': round(sum(row['steady_state_scheduled_calls'] for row in rows), 3),
+            'platforms_short': sum(row['within_one_train'] is False and row['calls'] < row['scheduled_calls']
+                                   for row in rows),
+        }
+
+    routes = {route: totals(rows) for route, rows in sorted(by_route.items())}
+    overall = totals([row for rows in by_route.values() for row in rows])
+    return overall, {route: counts for route, counts in routes.items() if counts['platforms_short']}
 
 
 def dump_binding(dumps):
@@ -279,7 +441,7 @@ def dump_binding(dumps):
     return held.most_common(1)[0][0] if held else None
 
 
-def analyse_step(step, rows, dumps, topology, telemetry, a):
+def analyse_step(step, rows, dumps, topology, telemetry, run, a):
     start = step['start_wall_ms'] + round(a.warmup * MINUTE)
     middle = start + round(a.window * MINUTE)
     end = middle + round(a.window * MINUTE)
@@ -321,28 +483,37 @@ def analyse_step(step, rows, dumps, topology, telemetry, a):
     if telemetry is None:
         notes.append('telemetry absent, so scheduled call delivery is unverified')
     else:
-        platforms, times, events, gap_limit = telemetry
+        platforms, depots, times, events, gap_limit = telemetry
         sample_times = [time for time in times if start <= time < stop]
         gap = max_gap(sample_times, start, end)
         if not sample_times or gap > gap_limit:
             quality.append(f'telemetry does not cover both windows (largest sample gap {gap / 1000:g} s)')
         if stop > start:
-            counts, holds, turns = telemetry_elements(platforms, events, start, stop)
-            calls = delivery([row for row in rows if start <= row['wall_ms'] < stop],
-                             step, topology, platforms, counts, start, stop)
+            arrivals, holds, turns = telemetry_elements(platforms, events, start, stop)
+            step_rows = [row for row in rows if start <= row['wall_ms'] < stop]
+            calls = delivery(read_timetables(run, step_rows), step, topology, platforms,
+                             depots, arrivals, start, stop)
             known = [call for call in calls if call['within_one_train'] is not None]
             if not known:
                 quality.append('no scheduled platform calls could be checked')
-            unscheduled = sorted({call['route'] for call in calls
-                                  if call['route'] and call['within_one_train'] is None})
+            unscheduled = sorted({call['route'] for call in calls if call['schedule_missing']})
             if unscheduled:
                 quality.append('scheduled rates unavailable for ' + ', '.join(unscheduled))
+            ambiguous = [call for call in calls if call['platform_ambiguous']]
+            if ambiguous:
+                quality.append(f'platform IDs ambiguous for {len(ambiguous)} scheduled route/platform count(s)')
             missed = [call for call in known if not call['within_one_train']]
             if missed:
-                worst = max(missed, key=lambda call: abs(call['calls'] - call['scheduled_calls']))
+                def difference(call):
+                    observed = call['calls']
+                    return max(call['scheduled_calls'] - observed, observed - call['steady_state_scheduled_calls'])
+
+                worst = max(missed, key=difference)
+                scheduled = (worst['scheduled_calls'] if worst['calls'] < worst['scheduled_calls']
+                             else worst['steady_state_scheduled_calls'])
                 failures.append(f"{len(missed)} route/platform count(s) differed by more than one train. "
                                 f"{worst['route']} at {worst['platform']}: {worst['calls']} delivered, "
-                                f"{worst['scheduled_calls']:g} scheduled")
+                                f"{scheduled:g} scheduled")
             for hold in holds:
                 if hold['station']:
                     station_holds[hold['station']] += hold['total_s']
@@ -351,6 +522,7 @@ def analyse_step(step, rows, dumps, topology, telemetry, a):
         notes.insert(0, 'held, queue and lateness screens passed' if telemetry is None
                      else 'held, queue, lateness and delivery screens passed')
 
+    delivery_totals, under_delivered = delivery_summary(calls) if telemetry is not None else (None, {})
     all_dumps = within(dumps, step['start_wall_ms'], step['end_wall_ms'])
     binding = (station_holds.most_common(1)[0][0] if station_holds else dump_binding(samples or all_dumps))
     return {
@@ -364,6 +536,8 @@ def analyse_step(step, rows, dumps, topology, telemetry, a):
         'step_longest_queue': range_of([longest_queue(dump) for _, dump in all_dumps]),
         **stats, 'lateness_by_route': late, 'routes_with_insufficient_lateness': missing,
         'calls_by_route_platform': calls,
+        'delivery_totals': delivery_totals,
+        'under_delivered_routes': under_delivered,
         'worst_holds': holds[:8], 'worst_turnbacks': turns[:8], 'binding_station': binding,
         'binding_source': ('telemetry hold seconds' if station_holds else
                            'analysis dump queues' if samples else 'step dump queues') if binding else None,
@@ -403,7 +577,7 @@ def analyse(a):
         steps = read_steps(Path(a.steps) if a.steps else run.parent / 'n1-steps.jsonl')
     topology = route_topology(run) if a.telemetry else ([], {}, None)
     telemetry = read_telemetry(a.telemetry, topology[2]) if a.telemetry else None
-    results = [analyse_step(step, rows, dumps, topology, telemetry, a) for step in steps]
+    results = [analyse_step(step, rows, dumps, topology, telemetry, run, a) for step in steps]
     return {
         'policy': 'whole collector run' if a.whole else 'CityWorld production headway sweep',
         'settings': {'warmup_min': a.warmup, 'window_min': a.window, 'slope_limit_per_min': a.slope,

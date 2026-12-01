@@ -52,14 +52,35 @@ count are fitted over both windows. Growth above `--slope` (0.1 trains/min) or a
 lateness above `--lateness` (10 s) fails the screen. Dump lateness takes priority, with the collector's departure
 deviations as a fallback for sparse routes.
 
-With telemetry, the report compares arrival events against the schedule at each route and platform over both
-windows, with a one-train tolerance. N1 Local and IC/ICE rates use the production frequency policy. Other rates
-come from the median scheduled departures per day in the collector samples, divided across the route's
-directions when the route snapshot lists them. The snapshot identifies expected calls even where zero trains
-arrived. With no snapshot, the report uses observed platforms and can still detect a whole scheduled route
-with no calls. It reports the longest total holds by next platform, the busiest turn-back rails and the
-station with the most cumulative holding time. If station holds are unavailable, the station with the largest
-sum of dump queue counts across samples is the binding-station estimate.
+With telemetry, the report compares train arrivals with scheduled calls at each route and physical
+platform over both windows, with a one-train tolerance. The route snapshot supplies planned stops,
+including those with zero arrivals. Depot metadata supplies the order of the route entries in one
+dispatch. Adjacent entries that share a platform count as one call there. A stop on the way out
+of or back to the yard counts if it is on the route. Depot-only movements and pass-throughs do not
+count. The report uses telemetry platform IDs and matches duplicate names by position. It can
+attribute an unlabeled arrival when its depot and platform identify the service.
+
+The rate comes from the median 24-hour published departure count in the analysis windows.
+Those departures already reflect the slots MTR's timetable can assign to a siding. The requested
+headway can be higher than that timetable can support. The web map publishes each entry's
+departures at its endpoint. The largest directional count for a shared depot run is used because
+endpoint projections can differ near the edges of the export. Where raw departures are absent,
+the sweep uses the collector summary, splitting counts that were combined under one route number.
+The production headway is a final fallback for numbered Local and IC/ICE routes. Routes with no
+depot assignment and continuous-movement cable cars have no comparable timetable in this check.
+With no topology snapshot, the sweep checks observed platforms and can still flag a scheduled
+route with no calls.
+
+Each headway step starts with trains cleared to the yards. For the shortfall check, the scheduled
+rate at a stop only applies after the published running time from the first stop has elapsed.
+The estimate excludes dwell, yard access and travel between separate route entries. This uses
+the earliest start implied by the available hop times. The steady-state schedule is also reported
+and sets the upper bound when checking excess calls. `--whole` makes no reset adjustment.
+The schedule is an average over the published day, so the comparison can reflect departures
+bunched within the window. The report gives comparable call totals and the routes with at least
+one platform more than one train short. It also reports the longest total holds by next platform, the busiest turn-back rails
+and the station with the most cumulative holding time. If station holds are unavailable, the
+station with the largest sum of dump queue counts across samples is the binding-station estimate.
 
 Thin or gapped evidence makes a step inconclusive. Without telemetry a step can pass the dump and lateness
 screens with call delivery unverified. The bracket gives the closest observed unstable headway shorter than
