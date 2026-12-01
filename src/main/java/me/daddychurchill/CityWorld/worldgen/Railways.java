@@ -356,8 +356,8 @@ public final class Railways {
     }
 
     /**
-     * Whether the Intercity runs on stretches where it calls only at its ends (passing a station or more) and calls
-     * at junctions of three lines in cities of 400 blocks or more (7.4 round 32, {@code transit.looseIntercity}).
+     * Whether the Intercity also runs on stretches where it calls only at its ends, passing a station or more (7.4
+     * round 32, {@code transit.looseIntercity}); between its ends it still calls only at big cities.
      */
     public boolean looseIntercity() {
         return looseIntercity;

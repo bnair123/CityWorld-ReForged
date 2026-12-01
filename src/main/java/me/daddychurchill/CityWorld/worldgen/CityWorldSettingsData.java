@@ -697,7 +697,7 @@ public record CityWorldSettingsData(
      * end or turn back (a big city, or three or more lines) a turn-back pocket past each end of the platforms, between
      * the through tracks. It moves stations, so never turn it on in a world whose stations are built.
      * {@code looseIntercity}: an Intercity also runs where it would call at only its two ends, as long as it passes a
-     * station, and it calls at junctions of three lines in cities of 400 blocks or more; only what MTR is
+     * station (it still calls only at big cities between its ends); only what MTR is
      * given changes, so an older world may turn it on (more fast trains, on track that may not have the room).
      */
     public record Transit(java.util.Optional<Boolean> bypassStations, java.util.Optional<Boolean> looseIntercity) {
