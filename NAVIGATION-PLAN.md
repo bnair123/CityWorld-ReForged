@@ -1087,6 +1087,16 @@ old worlds do not matter).
   survey): 25 stations, all bypass with pockets (the central one 7 pairs), 21 Local, 15 Intercity, 3 ICE, 10 depots;
   the offline path check passes all 25.
 
+- *Round 32c* (mc1.21.1 `c404540b`, Arcadia `cityworld-7.4-dev-round32c`): BypassCity hung after `/cityworld trains
+  build 8500`. A thread dump showed the server thread parked on a chunk load. The log showed C2ME's
+  `ThreadLocalRandom accessed from a different thread` on a bee: `Bee.<init>` (its go-to-hive goal) draws on the
+  level's random, CityWorld builds zoo and biodome mobs on the real level from the worldgen worker, the chunk failed
+  its features step and the server waited for it for ever. Four chunks had failed the same way during the Chunky run
+  (-45,-46; -46,-49; -470,-200; 308,-194). `SpawnProvider.spawnEntity` now catches a mob that fails and leaves it
+  out (logged once per kind), so under C2ME there are no bees in zoos and biodomes, and those chunks finish when next
+  loaded. The dev server has no C2ME, so this is unproven there. Self-test PASS (232); exact exit/halt check 0
+  (control 2).
+
 **Known, left for later** (each is a planning change or rare):
 - A railway candidate can reach past the `touching` pad box, which would leave gaps in its trackbed.
 - A planning failure in `line()`/`planned()` is re-planned by every chunk.
