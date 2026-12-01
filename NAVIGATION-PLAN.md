@@ -1075,6 +1075,18 @@ old worlds do not matter).
   today's layout too, at the same stations: not the bypass's doing; left for later.
 - Self-test PASS (232 checks); exact exit/halt check 0 (control 2).
 
+- *Round 32b* (mc1.21.1 `be7b5a1a`, Arcadia `cityworld-7.4-dev-round32b`): bnair wants more Intercities "but not every
+  station and line needs one". Calling at junctions of three lines put an Intercity stop at 21 of the new world
+  BypassCity's 25 stations (74% of Intercity calls); that part is dropped (19 of 25, 64%). Most stops left are the
+  ends of Intercity runs (split at interchanges) and big cities: thinning those is a planning change, not done.
+  Self-test PASS (232); exact exit/halt check 0 (control 2).
+- *BypassCity* (Arcadia, 2026-12-01): a new world for the bypass stations. BrandestNewestDay's settings (districts 5,
+  variance 2, 50 floors, ICNG Intercity) with a new seed (-8455314940522461491) and stamp 78, written straight into
+  level.dat (player, dragon fight and spawn reset). Pregenerated with Chunky, 8500 square round 0,0 (1,134,181
+  chunks in 104 minutes, Distant Horizons off), then Chunky off, DH on, JourneyMap automap. Its plan (headless
+  survey): 25 stations, all bypass with pockets (the central one 7 pairs), 21 Local, 15 Intercity, 3 ICE, 10 depots;
+  the offline path check passes all 25.
+
 **Known, left for later** (each is a planning change or rare):
 - A railway candidate can reach past the `touching` pad box, which would leave gaps in its trackbed.
 - A planning failure in `line()`/`planned()` is re-planned by every chunk.
