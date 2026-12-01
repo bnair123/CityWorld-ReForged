@@ -1097,6 +1097,16 @@ old worlds do not matter).
   loaded. The dev server has no C2ME, so this is unproven there. Self-test PASS (232); exact exit/halt check 0
   (control 2).
 
+- *Rounds 32d and 32e* (mc1.21.1 `b435b91c`, Arcadia `cityworld-7.4-dev-round32d`, then `-round32e`): after
+  32c, `/cityworld trains build 8500` laid every route but no railway trains ran. The game had been closed while MTR
+  searched, so 24 depots were left at `lastGeneratedStatus` NONE, which CityWorld reads as "MTR is still at it" and
+  never asked again. A NONE depot not asked this session is now asked once more; 21 were, and MTR's
+  `SidingPathFinder` then held the server thread about 20 s behind for many minutes (the lag is MTR's search, not
+  DH). The retry count went up before the player-nearby check, so Silverham's three depots, out of reach, were given
+  up without being asked once. 32e counts only a real ask of a depot MTR has answered, and drops a give-up key that a
+  never-answered depot carries, so Silverham is asked on the next start. Self-test PASS (232); exact exit/halt check
+  0 (control 2).
+
 **Known, left for later** (each is a planning change or rare):
 - A railway candidate can reach past the `touching` pad box, which would leave gaps in its trackbed.
 - A planning failure in `line()`/`planned()` is re-planned by every chunk.
