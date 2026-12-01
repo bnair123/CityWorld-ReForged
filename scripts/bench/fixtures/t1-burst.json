@@ -1,0 +1,295 @@
+{
+  "base": "t1-pocket-40.json",
+  "id": "t1-burst",
+  "speedKmh": 80,
+  "points": [
+    {
+      "id": "burst-200-spread-1",
+      "cycleMs": 200000,
+      "burst": 1,
+      "spacingMs": 60000
+    },
+    {
+      "id": "burst-200-spread-2",
+      "cycleMs": 200000,
+      "burst": 2,
+      "spacingMs": 30000
+    },
+    {
+      "id": "burst-200-spread-3",
+      "cycleMs": 200000,
+      "burst": 3,
+      "spacingMs": 20000
+    },
+    {
+      "id": "burst-200-spread-4",
+      "cycleMs": 200000,
+      "burst": 4,
+      "spacingMs": 15000
+    },
+    {
+      "id": "burst-200-spread-5",
+      "cycleMs": 200000,
+      "burst": 5,
+      "spacingMs": 12000
+    },
+    {
+      "id": "burst-200-spread-6",
+      "cycleMs": 200000,
+      "burst": 6,
+      "spacingMs": 10000
+    },
+    {
+      "id": "burst-200-spread-7",
+      "cycleMs": 200000,
+      "burst": 7,
+      "spacingMs": 8571
+    },
+    {
+      "id": "burst-200-spread-8",
+      "cycleMs": 200000,
+      "burst": 8,
+      "spacingMs": 7500
+    },
+    {
+      "id": "burst-200-spread-9",
+      "cycleMs": 200000,
+      "burst": 9,
+      "spacingMs": 6666
+    },
+    {
+      "id": "burst-200-spread-10",
+      "cycleMs": 200000,
+      "burst": 10,
+      "spacingMs": 6000
+    },
+    {
+      "id": "burst-200-spread-11",
+      "cycleMs": 200000,
+      "burst": 11,
+      "spacingMs": 5454
+    },
+    {
+      "id": "burst-200-spread-12",
+      "cycleMs": 200000,
+      "burst": 12,
+      "spacingMs": 5000
+    },
+    {
+      "id": "burst-200-tight-1",
+      "cycleMs": 200000,
+      "burst": 1,
+      "spacingMs": 2000
+    },
+    {
+      "id": "burst-200-tight-2",
+      "cycleMs": 200000,
+      "burst": 2,
+      "spacingMs": 2000
+    },
+    {
+      "id": "burst-200-tight-3",
+      "cycleMs": 200000,
+      "burst": 3,
+      "spacingMs": 2000
+    },
+    {
+      "id": "burst-200-tight-4",
+      "cycleMs": 200000,
+      "burst": 4,
+      "spacingMs": 2000
+    },
+    {
+      "id": "burst-200-tight-5",
+      "cycleMs": 200000,
+      "burst": 5,
+      "spacingMs": 2000
+    },
+    {
+      "id": "burst-200-tight-6",
+      "cycleMs": 200000,
+      "burst": 6,
+      "spacingMs": 2000
+    },
+    {
+      "id": "burst-200-tight-7",
+      "cycleMs": 200000,
+      "burst": 7,
+      "spacingMs": 2000
+    },
+    {
+      "id": "burst-200-tight-8",
+      "cycleMs": 200000,
+      "burst": 8,
+      "spacingMs": 2000
+    },
+    {
+      "id": "burst-200-tight-9",
+      "cycleMs": 200000,
+      "burst": 9,
+      "spacingMs": 2000
+    },
+    {
+      "id": "burst-200-tight-10",
+      "cycleMs": 200000,
+      "burst": 10,
+      "spacingMs": 2000
+    },
+    {
+      "id": "burst-200-tight-11",
+      "cycleMs": 200000,
+      "burst": 11,
+      "spacingMs": 2000
+    },
+    {
+      "id": "burst-200-tight-12",
+      "cycleMs": 200000,
+      "burst": 12,
+      "spacingMs": 2000
+    },
+    {
+      "id": "burst-240-spread-1",
+      "cycleMs": 240000,
+      "burst": 1,
+      "spacingMs": 60000
+    },
+    {
+      "id": "burst-240-spread-2",
+      "cycleMs": 240000,
+      "burst": 2,
+      "spacingMs": 30000
+    },
+    {
+      "id": "burst-240-spread-3",
+      "cycleMs": 240000,
+      "burst": 3,
+      "spacingMs": 20000
+    },
+    {
+      "id": "burst-240-spread-4",
+      "cycleMs": 240000,
+      "burst": 4,
+      "spacingMs": 15000
+    },
+    {
+      "id": "burst-240-spread-5",
+      "cycleMs": 240000,
+      "burst": 5,
+      "spacingMs": 12000
+    },
+    {
+      "id": "burst-240-spread-6",
+      "cycleMs": 240000,
+      "burst": 6,
+      "spacingMs": 10000
+    },
+    {
+      "id": "burst-240-spread-7",
+      "cycleMs": 240000,
+      "burst": 7,
+      "spacingMs": 8571
+    },
+    {
+      "id": "burst-240-spread-8",
+      "cycleMs": 240000,
+      "burst": 8,
+      "spacingMs": 7500
+    },
+    {
+      "id": "burst-240-spread-9",
+      "cycleMs": 240000,
+      "burst": 9,
+      "spacingMs": 6666
+    },
+    {
+      "id": "burst-240-spread-10",
+      "cycleMs": 240000,
+      "burst": 10,
+      "spacingMs": 6000
+    },
+    {
+      "id": "burst-240-spread-11",
+      "cycleMs": 240000,
+      "burst": 11,
+      "spacingMs": 5454
+    },
+    {
+      "id": "burst-240-spread-12",
+      "cycleMs": 240000,
+      "burst": 12,
+      "spacingMs": 5000
+    },
+    {
+      "id": "burst-240-tight-1",
+      "cycleMs": 240000,
+      "burst": 1,
+      "spacingMs": 2000
+    },
+    {
+      "id": "burst-240-tight-2",
+      "cycleMs": 240000,
+      "burst": 2,
+      "spacingMs": 2000
+    },
+    {
+      "id": "burst-240-tight-3",
+      "cycleMs": 240000,
+      "burst": 3,
+      "spacingMs": 2000
+    },
+    {
+      "id": "burst-240-tight-4",
+      "cycleMs": 240000,
+      "burst": 4,
+      "spacingMs": 2000
+    },
+    {
+      "id": "burst-240-tight-5",
+      "cycleMs": 240000,
+      "burst": 5,
+      "spacingMs": 2000
+    },
+    {
+      "id": "burst-240-tight-6",
+      "cycleMs": 240000,
+      "burst": 6,
+      "spacingMs": 2000
+    },
+    {
+      "id": "burst-240-tight-7",
+      "cycleMs": 240000,
+      "burst": 7,
+      "spacingMs": 2000
+    },
+    {
+      "id": "burst-240-tight-8",
+      "cycleMs": 240000,
+      "burst": 8,
+      "spacingMs": 2000
+    },
+    {
+      "id": "burst-240-tight-9",
+      "cycleMs": 240000,
+      "burst": 9,
+      "spacingMs": 2000
+    },
+    {
+      "id": "burst-240-tight-10",
+      "cycleMs": 240000,
+      "burst": 10,
+      "spacingMs": 2000
+    },
+    {
+      "id": "burst-240-tight-11",
+      "cycleMs": 240000,
+      "burst": 11,
+      "spacingMs": 2000
+    },
+    {
+      "id": "burst-240-tight-12",
+      "cycleMs": 240000,
+      "burst": 12,
+      "spacingMs": 2000
+    }
+  ]
+}

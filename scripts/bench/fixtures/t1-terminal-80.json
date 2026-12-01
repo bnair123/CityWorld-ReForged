@@ -1,0 +1,81 @@
+{
+  "base": "t1-pocket-40.json",
+  "id": "t1-terminal-80",
+  "variant": "terminal",
+  "speedKmh": 80,
+  "stations": [
+    {
+      "id": 1101,
+      "name": "Bench Through",
+      "bounds": [
+        -1,
+        -5,
+        97,
+        5
+      ],
+      "platforms": [
+        "inbound",
+        "outbound"
+      ]
+    },
+    {
+      "id": 1102,
+      "name": "Bench Return",
+      "bounds": [
+        -737,
+        23,
+        -639,
+        25
+      ],
+      "platforms": [
+        "return-platform"
+      ]
+    },
+    {
+      "id": 1103,
+      "name": "Bench Terminal",
+      "bounds": [
+        143,
+        -1,
+        241,
+        1
+      ],
+      "platforms": [
+        "pocket"
+      ]
+    }
+  ],
+  "platforms": [
+    {
+      "rail": "inbound",
+      "stationId": 1101,
+      "dwellMs": 10000
+    },
+    {
+      "rail": "outbound",
+      "stationId": 1101,
+      "dwellMs": 10000
+    },
+    {
+      "rail": "return-platform",
+      "stationId": 1102,
+      "dwellMs": 10000
+    },
+    {
+      "rail": "pocket",
+      "stationId": 1103,
+      "dwellMs": 10000
+    }
+  ],
+  "routes": [
+    {
+      "id": 3101,
+      "name": "Bench T1",
+      "colour": 16351261,
+      "platforms": [
+        "pocket",
+        "return-platform"
+      ]
+    }
+  ]
+}

@@ -538,6 +538,7 @@ public final class MtrStations {
 
     /** Called by the mod constructor: the tick and stop listeners, only when MTR is installed. */
     public static void register() {
+        me.daddychurchill.CityWorld.integration.mtr.bench.MtrBench.register();
         if (!enabled())
             return;
         net.neoforged.neoforge.common.NeoForge.EVENT_BUS.addListener(MtrStations::onTick);
@@ -3024,6 +3025,63 @@ public final class MtrStations {
                 return false;
             }
         return true;
+    }
+
+    /** The fixture bench uses the same request builders, without the worldgen offer queue. */
+    public static final class BenchBridge {
+        private final MinecraftServer server;
+        private final ServerLevel level;
+
+        public BenchBridge(MinecraftServer server, ServerLevel level) {
+            this.server = server;
+            this.level = level;
+        }
+
+        public boolean ready() throws Exception {
+            return enabled() && apiLoaded() && api.ready();
+        }
+
+        public void list(Consumer<JsonObject> acknowledged) throws Exception {
+            api.send(api.listData, server, level, api.newListRequest(),
+                    response -> readResponse(response, acknowledged));
+        }
+
+        public void update(JsonObject request, Consumer<JsonObject> acknowledged) throws Exception {
+            for (String key : new String[] { "stations", "depots", "platforms", "sidings", "routes", "lifts",
+                    "rails", "signalModifications", "homes", "landmarks" })
+                if (!request.has(key))
+                    request.add(key, new JsonArray());
+            api.send(api.updateData, server, level, api.newUpdateRequest(request.toString()),
+                    response -> readResponse(response, acknowledged));
+        }
+
+        private static void readResponse(Object response, Consumer<JsonObject> acknowledged) {
+            JsonObject data;
+            try {
+                data = JsonParser.parseString(api.json(response)).getAsJsonObject();
+            } catch (Exception e) {
+                data = new JsonObject();
+                data.addProperty("benchBridgeError", e.toString());
+            }
+            acknowledged.accept(data);
+        }
+
+        public void generate(long[] depotIds) throws Exception {
+            api.send(api.generateByDepotIds, server, level, api.newDepotIds(depotIds), response -> {});
+        }
+
+        public JsonObject area(long id, String name, int[] bounds, boolean depot) {
+            Offer offer = new Offer(level.dimension(), id, name, bounds[0], bounds[1], bounds[2], bounds[3], depot);
+            return depot ? depotJson(offer) : stationJson(offer);
+        }
+
+        public JsonObject route(long id, String name, int colour, List<JsonObject> stops) {
+            return routeJson(id, name, colour, "NORMAL", stops);
+        }
+
+        public JsonArray localCars(double length) {
+            return train(me.daddychurchill.CityWorld.worldgen.CityWorldSettingsData.Trains.LOCAL, length, 4);
+        }
     }
 
     /** The few MTR members used, found once. */
