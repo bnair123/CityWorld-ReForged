@@ -23,11 +23,12 @@ def services(net, headways):
         t = [0.0]
         for k in range(len(names) - 1):
             t.append(t[-1] + a['durations'][k] / 1000 + (DWELL if k > 0 else 0))
-        out.append(dict(num=num, kind=kind_of(num), names=names, t=t, hw=headways[kind_of(num)]))
+        out.append(dict(num=num, kind=kind_of(num), names=names, t=t, hw=headways[kind_of(num)],
+                        route_id=rid))
     return out
 
 
-def plan(svcs, stations, timed=None, timed_wait=15):
+def plan(svcs, stations, timed=None, timed_wait=15, wait_details=None):
     """Best journey time and services used between every ordered pair of stations."""
     timed = timed or set()
     edges = collections.defaultdict(list)
@@ -39,18 +40,23 @@ def plan(svcs, stations, timed=None, timed_wait=15):
     best = {}
     for o in stations:
         dist, how, pq = {o: 0.0}, {o: ()}, [(0.0, o)]
+        waits = {o: ()}
         while pq:
             c, u = heapq.heappop(pq)
             if c > dist[u]:
                 continue
             for v, half, ride, num in edges[u]:
-                wait = half if u == o else (timed_wait if u in timed else half) + WALK
-                nc = c + wait + ride
+                wait = timed_wait if u != o and u in timed else half
+                nc = c + wait + (WALK if u != o else 0) + ride
                 if nc < dist.get(v, 1e18):
                     dist[v] = nc
                     how[v] = how[u] + (num,)
+                    if wait_details is not None:
+                        waits[v] = waits[u] + ((u, wait),)
                     heapq.heappush(pq, (nc, v))
         best[o] = {d: (dist[d], how[d]) for d in dist if d != o}
+        if wait_details is not None:
+            wait_details[o] = {d: waits[d] for d in best[o]}
     return best
 
 
@@ -129,12 +135,71 @@ def apply(net, coef, svcs, moves, scenario, headways, rate_of):
             extra[calls[-1]] += rate  # one turnaround a train at the far end; depot runs taken as turn-free
             for st in op.get('depot_turns_at', []):
                 extra[st] += 2 * rate
+        elif kind == 'headways':
+            if extra:
+                raise ValueError('headway overrides support save-backed, uncut services only')
+            by_service = op['seconds']
+            if set(by_service) - {s['num'] for s in svcs}:
+                raise ValueError('headways names a service outside the scenario')
+            if any(not 0 < h < float('inf') for h in by_service.values()):
+                raise ValueError('headways must be positive and finite')
+            svcs = [dict(s, hw=by_service.get(s['num'], s['hw'])) for s in svcs]
+            moves = [m._replace(rate=60 / by_service[m.number]) if m.number in by_service else m for m in moves]
+        elif kind == 'skip':
+            svcs, moves = skip_calls(net, coef, svcs, moves, op['service'], set(op['stations']))
         elif kind == 'timed':
             timed |= set(op['stations'])
             wait = op.get('wait', 15)
         else:
             raise ValueError('unknown op %s' % kind)
     return svcs, moves, extra, timed, wait
+
+
+
+def skip_calls(net, coef, svcs, moves, number, stations):
+    """Keep the depot and end platforms. Find reversal-free paths past skipped calls."""
+    active = [s for s in svcs if s['num'] == number]
+    if not active or not stations or any(not stations <= set(s['names'][1:-1]) or
+                                        stations.intersection((s['names'][0], s['names'][-1])) for s in active):
+        raise ValueError(f'{number}: each skipped station must be an intermediate call in both directions')
+    source = [m for m in moves if m.number == number and m.kind == 'service']
+    if len(source) != sum(len(s['names']) - 1 for s in active):
+        raise ValueError(f'{number}: expected one dated save path per original hop')
+    routes = {r['id']: r for r in net.routes}
+    replacements = {}
+    replacement_moves = []
+    remaining = source[:]
+    for s in active:
+        rid = s['route_id']
+        platforms = [x['platformId'] for x in routes[rid]['routePlatformData']]
+        if len(platforms) != len(s['names']):
+            raise ValueError(f'{number}: save and API call lists diverge')
+        hops = []
+        for a, b in zip(platforms, platforms[1:]):
+            traced = net.hop(a, b)
+            move = next((m for m in remaining if traced and m.path == traced[1]), None)
+            if move is None:
+                raise ValueError(f'{number}: skip must use original save paths')
+            remaining.remove(move)
+            hops.append(move)
+
+        keep = [i for i, n in enumerate(s['names']) if n not in stations]
+        times = [0.0]
+        for i, j in zip(keep, keep[1:]):
+            move = hops[i]
+            run = s['t'][i + 1] - s['t'][i] - (DWELL if i else 0)
+            if j > i + 1:
+                path = net.g.shortest([move.path[0]], [hops[j - 1].path[-1]], max_turns=0)
+                if path is None:
+                    raise ValueError(f"{number}: no reversal-free bypass {s['names'][i]} -> {s['names'][j]}")
+                move = move._replace(path=path[1], to=s['names'][j])
+                run = max(path[0], estimate(net, coef, move.path))
+            times.append(times[-1] + run + (DWELL if i else 0))
+            replacement_moves.append(move)
+        replacements[rid] = dict(s, names=[s['names'][i] for i in keep], t=times,
+                                 platform_ids=[platforms[i] for i in keep])
+    return ([replacements[s['route_id']] if s['num'] == number else s for s in svcs],
+            [m for m in moves if m not in source] + replacement_moves)
 
 
 def turns_by_station(loads, extra=None):

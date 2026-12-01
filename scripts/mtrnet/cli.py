@@ -263,6 +263,9 @@ def main(argv=None):
     common(sp)
     sp.add_argument('--min-services', type=int, default=3)
     sp.add_argument('--cycles', default='120,150,180,200,240,300,360,480,600')
+    sp = sub.add_parser('plan', help='export and score a periodic service plan')
+    common(sp)
+    sp.add_argument('--scenarios', required=True, nargs='+', help='periodic plan scenario JSON files')
     sp = sub.add_parser('series', help='summarise a collector run folder (<data dir>/<label>)')
     sp.add_argument('run')
     sp.add_argument('--out', default='mtrnet-out')
@@ -293,6 +296,13 @@ def main(argv=None):
     sp.add_argument('--every', type=int, default=60)
     sp.add_argument('--routes-every', type=int, default=600)
     a = p.parse_args(argv)
+    if a.cmd == 'plan':
+        import plan
+        try:
+            plan.run(Ctx(a), _write)
+        except (OSError, ValueError, KeyError, TypeError) as error:
+            sub.choices['plan'].error(str(error))
+        return
     if a.cmd in ('sweep', 'telemetry'):
         try:
             (cmd_sweep if a.cmd == 'sweep' else cmd_telemetry)(a)
