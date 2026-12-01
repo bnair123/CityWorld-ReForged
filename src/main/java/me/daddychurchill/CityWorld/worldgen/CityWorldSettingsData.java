@@ -700,12 +700,22 @@ public record CityWorldSettingsData(
      * station (it still calls only at big cities between its ends); only what MTR is
      * given changes, so an older world may turn it on (more fast trains, on track that may not have the room).
      */
-    public record Transit(java.util.Optional<Boolean> bypassStations, java.util.Optional<Boolean> looseIntercity) {
-        public static final Transit DEFAULT = new Transit(java.util.Optional.empty(), java.util.Optional.empty());
+    public record Transit(java.util.Optional<Boolean> bypassStations, java.util.Optional<Boolean> looseIntercity,
+            java.util.Optional<String> hubKit) {
+        public static final Transit DEFAULT = new Transit(java.util.Optional.empty(), java.util.Optional.empty(),
+                java.util.Optional.empty());
 
+        /**
+         * {@code hubKit} (7.4 station kits, off unless set): the name of a station kit folder under
+         * {@code config/cityworld/stations/} ({@code HubKit}): the central station gets that kit's entrance hall on its
+         * city side and a covered footbridge of its bays over every track, with stairs down to each platform, in place
+         * of its own building and footbridge. Only how the station is drawn changes (no track, platform or MTR route),
+         * and only in chunks generated after it is set.
+         */
         public static final Codec<Transit> CODEC = RecordCodecBuilder.create(i -> i.group(
                 Codec.BOOL.optionalFieldOf("bypassStations").forGetter(Transit::bypassStations),
-                Codec.BOOL.optionalFieldOf("looseIntercity").forGetter(Transit::looseIntercity)
+                Codec.BOOL.optionalFieldOf("looseIntercity").forGetter(Transit::looseIntercity),
+                Codec.STRING.optionalFieldOf("hubKit").forGetter(Transit::hubKit)
         ).apply(i, Transit::new));
     }
 

@@ -808,6 +808,8 @@ public class CityWorldChunkGenerator extends ChunkGenerator {
                                     transit.bypassStations().orElse(bypassMade),
                                     transit.looseIntercity().orElse(Boolean.parseBoolean(
                                             System.getProperty("cityworld.looseIntercity", Boolean.toString(bypassMade))))) : null;
+                    // the central station's kit (7.4 station kits): off unless the world (or -Dcityworld.hubKit) names one
+                    hubKitName = transit.hubKit().orElse(System.getProperty("cityworld.hubKit", "")).trim();
                     // a cable car up a big mountain beside a city: with the railways (a 7.4 world), or asked for
                     // (a world made before 7.4's metro has none: an explored city would get half a cable car)
                     cableCars = railways != null && (madeWith() >= MADE_WITH_METRO || Boolean.getBoolean("cityworld.cablecars.on"))
@@ -865,6 +867,31 @@ public class CityWorldChunkGenerator extends ChunkGenerator {
     public Railways railways() {
         citySites();
         return railways;
+    }
+
+    /** The station kit named for the central station ({@code transit.hubKit}); empty for none. */
+    private volatile String hubKitName = "";
+    private volatile java.util.Optional<HubKit.Fit> hubFit;
+
+    /**
+     * The station kit fitted to the central station (7.4 station kits, {@link HubKit}); null where no kit is named, the
+     * world has no central station, or the kit does not fit there. Worked out once; the same on every thread.
+     */
+    public HubKit.Fit hubFit() {
+        var known = hubFit;
+        if (known == null) {
+            Railways rw = railways();
+            HubKit.Fit fit = null;
+            if (rw != null && !hubKitName.isEmpty() && rw.hubStation()) {
+                Railways.Hub hub = rw.hubOf(rw.centralCity());
+                HubKit.Kit kit = HubKit.kit(hubKitName);
+                if (hub != null && kit != null)
+                    fit = HubKit.fit(rw, highways, citySites, hub, kit, hub.level());
+            }
+            known = java.util.Optional.ofNullable(fit);
+            hubFit = known;
+        }
+        return known.orElse(null);
     }
 
     /**
@@ -1893,6 +1920,13 @@ public class CityWorldChunkGenerator extends ChunkGenerator {
         ChunkPos pos = chunk.getPos();
         int minX = pos.getMinBlockX(), minZ = pos.getMinBlockZ();
         var hubs = railways.hubsTouching(minX, minZ, minX + 15, minZ + 15);
+        // the central station's kit reaches past the station's own box (its hall, and the slopes round it)
+        HubKit.Fit fit = hubFit();
+        if (fit != null && !hubs.contains(fit.hub)
+                && fit.touches(minX, minZ, minX + 15, minZ + 15, railways.settings().fillMax() + Highways.SIDE + 1)) {
+            hubs = new java.util.ArrayList<>(hubs);
+            hubs.add(fit.hub);
+        }
         if (hubs.isEmpty())
             return;
         var roads = highways.linksTouching(minX - 16, minZ - 16, minX + 31, minZ + 31);
@@ -2094,6 +2128,11 @@ public class CityWorldChunkGenerator extends ChunkGenerator {
         int fb = Railways.FOOTBRIDGE, stairsDown = bridgeY - ptop - 1, stairsUp = bridgeY - ptop;
         int slopeReach = railways.settings().fillMax() + Highways.SIDE;
         boolean term = hub.terminus();
+        // the central station's kit (7.4 station kits, HubKit): its hall, stairs, bridge and flights in place of the
+        // building, forecourt and footbridge
+        HubKit.Fit fitted = hubFit();
+        HubKit.Fit kit = fitted != null && Railways.key(fitted.hub.site()) == Railways.key(hub.site()) && fitted.deck == deck
+                ? fitted : null;
         // MTR's escalators to the footbridge where MTR is installed (stairs without it)
         boolean escalators = me.daddychurchill.CityWorld.integration.mtr.MtrBlocks.escalator(true,
                 net.minecraft.core.Direction.NORTH, true, "flat") != null;
@@ -2152,6 +2191,8 @@ public class CityWorldChunkGenerator extends ChunkGenerator {
                 int top = chunk.getHeight(Heightmap.Types.OCEAN_FLOOR_WG, x, z);
                 int sky = Math.max(top, chunk.getHeight(Heightmap.Types.WORLD_SURFACE_WG, x, z));
                 double outside = stationOutside(hub, a, c);
+                if (kit != null)
+                    outside = Math.min(outside, kit.hallOutside(a, c));
                 boolean inYard = outside < 1e-9;
                 var nearRoad = road.isEmpty() ? null : Highways.nearest(road, px, pz, kerbOut + slopeReach + 1);
                 boolean onRoad = !inYard && nearRoad != null && nearRoad.distance() <= kerbOut;
@@ -2187,7 +2228,7 @@ public class CityWorldChunkGenerator extends ChunkGenerator {
                     continue;
                 }
                 // --- the forecourt
-                boolean forecourt = term ? a < -pe - conc : c < -hw - bd && a >= -bl / 2.0 - 4 && a < bl / 2.0 + 4;
+                boolean forecourt = kit == null && (term ? a < -pe - conc : c < -hw - bd && a >= -bl / 2.0 - 4 && a < bl / 2.0 + 4);
                 if (forecourt) {
                     double fa = term ? a - (-pe - conc - fc) : c - (-hw - bd - fc); // 0 at the outer edge, toward the door
                     double fs = term ? c : a; // across the forecourt
@@ -2250,7 +2291,7 @@ public class CityWorldChunkGenerator extends ChunkGenerator {
                 // --- a through station's building: red brick dressed in stone under a hipped slate roof, two storeys
                 // of paired arched windows, quoins at the corners, an arched door under a tall arched window, and over
                 // it a clock tower (a clock on each face, an open belfry with its bell, a copper spire)
-                if (!term && c < -hw && a >= -bl / 2.0 && a < bl / 2.0) {
+                if (kit == null && !term && c < -hw && a >= -bl / 2.0 && a < bl / 2.0) {
                     double ba = a + bl / 2.0, bc = c - (-hw - bd); // ba 0..bl-1 along, bc 0 (front) .. bd-1 (platform side)
                     int iba = (int) Math.floor(ba), ibc = (int) Math.floor(bc);
                     for (int y = deck; y < ptop; y++)
@@ -2433,7 +2474,7 @@ public class CityWorldChunkGenerator extends ChunkGenerator {
                     if (!inThroat && Math.floorMod((int) Math.floor(a), 8) == 0 && Math.abs(c) <= shedHalf + 0.5)
                         for (int y = to; y <= shedSpring; y++)
                             putBlock(chunk, cur.set(bx, y, bz), bricks, false);
-                    if (!term && !inThroat && a >= fb && a < fb + 3)
+                    if (kit == null && !term && !inThroat && a >= fb && a < fb + 3)
                         drawFootbridgeCell(chunk, cur, bx, bz, a - fb, c > 0, false, bridgeY, bricks, glass, canopy, air);
                     continue;
                 }
@@ -2472,7 +2513,7 @@ public class CityWorldChunkGenerator extends ChunkGenerator {
                     putBlock(chunk, cur.set(bx, deck, bz), toTrack < 0.5 ? lane : bedFloor, false);
                     if (term && a >= -pe && a < -pe + 1 && toTrack < 1.5)
                         putBlock(chunk, cur.set(bx, deck + 1, bz), wall, false); // a buffer stop
-                    if (!term && a >= fb && a < fb + 3 && !inThroat)
+                    if (kit == null && !term && a >= fb && a < fb + 3 && !inThroat)
                         drawFootbridgeCell(chunk, cur, bx, bz, a - fb, false, false, bridgeY, bricks, glass, canopy, air);
                     continue;
                 }
@@ -2500,11 +2541,11 @@ public class CityWorldChunkGenerator extends ChunkGenerator {
                 if (throughFace)
                     top0 = platform;
                 putBlock(chunk, cur.set(bx, ptop, bz), top0, false);
-                if (throughFace && !(a >= fb - 1 && a < fb + 4)) {
+                if (throughFace && (kit != null || !(a >= fb - 1 && a < fb + 4))) {
                     putBlock(chunk, cur.set(bx, ptop + 1, bz), wall, false);
                     continue;
                 }
-                if (!term && c < -hw + 1 && (Math.floor(a) == -10 || Math.floor(a) == 9)) {
+                if (kit == null && !term && c < -hw + 1 && (Math.floor(a) == -10 || Math.floor(a) == 9)) {
                     // with MTR, a line map on the station building's wall, facing the near platform
                     net.minecraft.core.Direction intoWall = facingOf(-hub.nx(), -hub.nz());
                     BlockState lo = me.daddychurchill.CityWorld.integration.mtr.MtrBlocks.routeSign("route_sign_wall_light",
@@ -2520,7 +2561,7 @@ public class CityWorldChunkGenerator extends ChunkGenerator {
                 // the stairs up to the footbridge: down the platform's middle, a walkway left either side of them
                 // the platform's middle line, one block wide (where the middle falls between two, the one away from the track)
                 boolean midLine = Math.abs(c - mid) < 0.75 && sgn * (c - mid) >= -0.25;
-                boolean flight = !term && !(c < 0 && !island) && d >= bedEdge + 1 && !outer;
+                boolean flight = kit == null && !term && !(c < 0 && !island) && d >= bedEdge + 1 && !outer;
                 // with MTR, two escalators instead (owner: "the one block wide staircase is ugly"): on the platform's
                 // middle two cells, one up to the footbridge on its + side, one down from it on its - side
                 boolean escCol = flight && escalators && (island ? c > mid - 1.25 && c < mid + 0.25 : Math.abs(c - mid) < 0.75);
@@ -2568,9 +2609,10 @@ public class CityWorldChunkGenerator extends ChunkGenerator {
                     putBlock(chunk, cur.set(bx, y0, bz), stair.setValue(net.minecraft.world.level.block.StairBlock.FACING, down), false);
                     continue;
                 }
-                boolean underBridge = !term && a >= fb - 1 && a < fb + 3 + stairsDown + 1
-                        || escalators && !term && ka >= -stairsDown - 4 && ka <= stairsDown + 4;
-                if (!term && a >= fb && a < fb + 3) {
+                boolean underBridge = kit != null ? kit.clearZone((int) Math.round(a))
+                        : !term && a >= fb - 1 && a < fb + 3 + stairsDown + 1
+                                || escalators && !term && ka >= -stairsDown - 4 && ka <= stairsDown + 4;
+                if (kit == null && !term && a >= fb && a < fb + 3) {
                     drawFootbridgeCell(chunk, cur, bx, bz, a - fb, false, stairs || escCol, bridgeY, bricks, glass, canopy, air,
                             escCol);
                     // a pier under the footbridge's middle, at the platform's middle
@@ -2630,6 +2672,73 @@ public class CityWorldChunkGenerator extends ChunkGenerator {
                     }
                 }
             }
+        if (kit != null)
+            drawHubKit(kit, chunk, boardX, boardZ, wall);
+    }
+
+    /**
+     * The central station's kit over what drawStation laid ({@link HubKit}): the entrance hall whole (its air too, so
+     * nothing stands inside it), the stairs from its floor up through the edge row onto the near platform, the bridge
+     * of repeated bays from edge wall to edge wall, a pier under each side of it on every platform, and each
+     * platform's flight up to it. The name board's post where the board stands inside the hall.
+     */
+    private void drawHubKit(HubKit.Fit kit, ChunkAccess chunk, int boardX, int boardZ, BlockState post) {
+        ChunkPos pos = chunk.getPos();
+        int minX = pos.getMinBlockX(), minZ = pos.getMinBlockZ();
+        int floor = chunk.getMinBuildHeight(), ceiling = chunk.getMaxBuildHeight();
+        Railways.Hub hub = kit.hub;
+        BlockState air = net.minecraft.world.level.block.Blocks.AIR.defaultBlockState();
+        BlockState fill = kit.kit.fill();
+        BlockPos.MutableBlockPos cur = new BlockPos.MutableBlockPos();
+        for (int x = 0; x < 16; x++)
+            for (int z = 0; z < 16; z++) {
+                int bx = minX + x, bz = minZ + z;
+                int a = (int) Math.round(hub.along(bx + 0.5, bz + 0.5)), c = (int) Math.round(hub.across(bx + 0.5, bz + 0.5));
+                if (kit.inHall(a, c)) {
+                    int base = kit.hallBase();
+                    for (int ly = 0; ly < kit.hallHeight(); ly++) {
+                        int y = base + ly;
+                        if (y >= floor && y < ceiling)
+                            putBlock(chunk, cur.set(bx, y, bz), kit.hallAt(a, c, ly), false);
+                    }
+                    if (bx == boardX && bz == boardZ && chunk.getBlockState(cur.set(bx, kit.deck + 1, bz)).isAir()
+                            && chunk.getBlockState(cur.set(bx, kit.deck + 2, bz)).isAir())
+                        putBlock(chunk, cur.set(bx, kit.deck + 1, bz), post, false);
+                    continue;
+                }
+                int step = kit.step(a, c);
+                if (step >= 0) {
+                    int y = kit.stepY(step);
+                    for (int yy = kit.deck + 1; yy < y; yy++)
+                        putBlock(chunk, cur.set(bx, yy, bz), fill, false);
+                    putBlock(chunk, cur.set(bx, y, bz), kit.stepStair(), false);
+                    // open to the bridge's deck, or (away from it) up to the shed's roof at the wall
+                    int top = kit.inBridge(a, c) ? kit.bridgeY : kit.bridgeY + 4;
+                    for (int yy = y + 1; yy < top; yy++)
+                        putBlock(chunk, cur.set(bx, yy, bz), air, false);
+                }
+                if (kit.inBridge(a, c)) {
+                    int base = kit.bayBase();
+                    for (int ly = 0; ly < kit.bayHeight(); ly++) {
+                        BlockState s = kit.bridgeAt(a, c, ly);
+                        int y = base + ly;
+                        if (s != null && y >= floor && y < ceiling)
+                            putBlock(chunk, cur.set(bx, y, bz), s, false);
+                    }
+                }
+                if (kit.pier(a, c))
+                    for (int y = kit.ptop + 1; y < kit.bridgeY; y++)
+                        putBlock(chunk, cur.set(bx, y, bz), fill, false);
+                int f = kit.flight(a, c);
+                if (f >= 0) {
+                    int y = kit.bridgeY - f;
+                    for (int yy = kit.ptop + 1; yy < y; yy++)
+                        putBlock(chunk, cur.set(bx, yy, bz), fill, false);
+                    putBlock(chunk, cur.set(bx, y, bz), kit.flightStair(), false);
+                    for (int yy = y + 1; yy <= y + 3 && yy < ceiling; yy++)
+                        putBlock(chunk, cur.set(bx, yy, bz), air, false);
+                }
+            }
     }
 
     /** How far a through station's clock tower rises over the building's cornice, to its own cornice. */
@@ -2670,11 +2779,14 @@ public class CityWorldChunkGenerator extends ChunkGenerator {
     private void sweepStations(CityWorldGenerator context, WorldGenLevel level, ChunkAccess chunk) {
         ChunkPos pos = chunk.getPos();
         int x0 = pos.getMinBlockX() - 16, z0 = pos.getMinBlockZ() - 16;
+        BlockPos.MutableBlockPos cur = new BlockPos.MutableBlockPos();
+        BlockState air = net.minecraft.world.level.block.Blocks.AIR.defaultBlockState();
+        HubKit.Fit kit = hubFit();
+        if (kit != null && kit.touches(x0, z0, x0 + 47, z0 + 47, 0))
+            sweepHubKit(kit, level, pos, cur, air);
         var hubs = railways.hubsTouching(x0, z0, x0 + 47, z0 + 47);
         if (hubs.isEmpty())
             return;
-        BlockPos.MutableBlockPos cur = new BlockPos.MutableBlockPos();
-        BlockState air = net.minecraft.world.level.block.Blocks.AIR.defaultBlockState();
         int ceiling = chunk.getMaxBuildHeight();
         int joinLo = Integer.MAX_VALUE, joinHi = Integer.MIN_VALUE;
         for (Railways.Hub hub : hubs) {
@@ -2746,6 +2858,43 @@ public class CityWorldChunkGenerator extends ChunkGenerator {
         }
         if (joinLo <= joinHi)
             me.daddychurchill.CityWorld.Support.Connections.reconnectChunk(level, pos.x, pos.z, joinLo, joinHi);
+    }
+
+    /**
+     * After decoration, at the central station with a kit: what vanilla's features put in or on its entrance hall
+     * (mushrooms and flowers on the roof, snow, leaves, a pool's water) cleared wherever the hall's module is air, and
+     * one layer over its top. Only plants, snow, fluids and tree parts: never a block the kit or a mod placed.
+     */
+    private static void sweepHubKit(HubKit.Fit kit, WorldGenLevel level, ChunkPos pos, BlockPos.MutableBlockPos cur, BlockState air) {
+        Railways.Hub hub = kit.hub;
+        int base = kit.hallBase(), height = kit.hallHeight();
+        int ceiling = level.getMaxBuildHeight(), floor = level.getMinBuildHeight();
+        for (int dx = -1; dx <= 1; dx++)
+            for (int dz = -1; dz <= 1; dz++) {
+                int chunkX = pos.x + dx, chunkZ = pos.z + dz;
+                if (!level.hasChunk(chunkX, chunkZ))
+                    continue;
+                for (int x = 0; x < 16; x++)
+                    for (int z = 0; z < 16; z++) {
+                        int px = (chunkX << 4) + x, pz = (chunkZ << 4) + z;
+                        int a = (int) Math.round(hub.along(px + 0.5, pz + 0.5)), c = (int) Math.round(hub.across(px + 0.5, pz + 0.5));
+                        if (!kit.inHall(a, c))
+                            continue;
+                        for (int ly = 0; ly <= height; ly++) {
+                            int y = base + ly;
+                            if (y < floor || y >= ceiling || ly < height && !kit.hallAt(a, c, ly).isAir())
+                                continue;
+                            BlockState there = level.getBlockState(cur.set(px, y, pz));
+                            if (there.isAir())
+                                continue;
+                            if (treePart(there) || there.is(net.minecraft.world.level.block.Blocks.SNOW)
+                                    || !there.getFluidState().isEmpty()
+                                    || there.canBeReplaced() && !(there.getBlock() instanceof net.minecraft.world.level.block.LanternBlock)
+                                    || there.getBlock() instanceof net.minecraft.world.level.block.BushBlock)
+                                level.setBlock(cur, air, 2);
+                        }
+                    }
+            }
     }
 
     /**
