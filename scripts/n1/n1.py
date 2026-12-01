@@ -1,0 +1,380 @@
+"""Prepare and drive an isolated BypassCity sweep on Windows."""
+
+import argparse
+import gzip
+import hashlib
+import io
+import json
+import math
+import os
+from pathlib import Path
+import re
+import runpy
+import shutil
+import socket
+import subprocess
+import sys
+import time
+import urllib.request
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[1]
+PRISM = Path(os.environ["APPDATA"]) / "PrismLauncher"
+ARCADIA = PRISM / "instances" / "Arcadia" / "minecraft"
+WORLD = ARCADIA / "saves" / "BypassCity"
+JAVA = Path("C:/Program Files/Eclipse Adoptium/jdk-21.0.11.10-hotspot/bin/java.exe")
+NEO = "21.1.267"
+NEO_PATH = Path("libraries/net/neoforged/neoforge") / NEO
+INSTALLER = PRISM / NEO_PATH / f"neoforge-{NEO}-installer.jar"
+WIN_ARGS = NEO_PATH / "win_args.txt"
+MTR = "MTR-neoforge-4.1.0-beta.2+1.21.1.jar"
+MTR_SHA = "ff2b753d03f2bcc000d053a9014e4250c8ba720daa9b69b6899fe7dc26be1efa"
+GAME_PORT, WEB_PORT = 25611, 8890
+API = f"http://localhost:{WEB_PORT}"
+COLLECTOR = ROOT / "scripts/mtrnet/cli.py"
+TREES = ("config", "defaultconfigs", "tacz", "resourcepacks")
+DEFAULT_HEADWAYS = (67, 50, 40, 33, 29)
+WORLD_SEED = -8455314940522461491
+SERVER_PROPERTIES = f"""level-name=BypassCity
+level-type=cityworld:city
+online-mode=false
+server-ip=127.0.0.1
+server-port={GAME_PORT}
+enable-rcon=false
+enable-query=false
+white-list=true
+enforce-whitelist=true
+pause-when-empty-seconds=-1
+"""
+
+
+def frequency(seconds):
+    # Java Math.round(200f / seconds), clamped as in MtrStations.frequencyFor.
+    return max(1, min(48, (400 + seconds) // (2 * seconds)))
+
+
+def digest(path):
+    with path.open("rb") as file:
+        return hashlib.file_digest(file, "sha256").hexdigest()
+
+
+def snapshot_stamp():
+    try:
+        lock = (WORLD / "session.lock").read_bytes()
+    except PermissionError as error:
+        raise RuntimeError("BypassCity is locked. Save and quit Arcadia before copying.") from error
+    except FileNotFoundError:
+        lock = None
+    level = (WORLD / "level.dat").read_bytes()
+    read_nbt = runpy.run_path(str(ROOT / "scripts/region_dump.py"))["read_nbt"]
+    nbt = read_nbt(io.BytesIO(gzip.decompress(level)))
+    data = nbt["Data"]
+    if data["LevelName"] != "BypassCity" or data["WorldGenSettings"]["seed"] != WORLD_SEED:
+        raise RuntimeError("Source save does not match the BypassCity name and seed")
+    versions = {row["ModId"]: row["ModVersion"] for row in nbt["fml"]["LoadingModList"]}
+    for mod, version in (("mtr", "4.1.0-beta.2"), ("neoforge", NEO)):
+        if versions.get(mod) != version:
+            raise RuntimeError(f"BypassCity lacks the expected saved {mod} version {version}")
+    return lock, hashlib.sha256(level).hexdigest()
+
+
+def inventory():
+    entries = {}
+    for line in (HERE / "arcadia-mods.tsv").read_text(encoding="utf-8").splitlines():
+        if line and not line.startswith("#"):
+            action, name = line.split("\t")
+            entries[name] = action
+    return entries
+
+
+def copy_tree(source, dest, *options):
+    result = subprocess.run(["robocopy.exe", str(source), str(dest), "/E", "/XJ",
+                             "/R:1", "/W:1", "/NP", "/NFL", "/NDL", *options])
+    # First copy into an empty directory: 0 (empty input), 1 (copied).
+    if result.returncode not in (0, 1):
+        raise RuntimeError(f"Robocopy exit {result.returncode} for {source}")
+
+
+def setup(run, args):
+    entries = inventory()
+    print(f"Setup {'dry run' if args.dry_run else 'plan'}\n  Destination: {run}")
+    print(f"  World: {WORLD} -> BypassCity/ (whole tree except session.lock and junctions)")
+    for tree in TREES:
+        print(f"  Tree: {ARCADIA / tree} -> {tree}/")
+    print(f"  Mod source: {ARCADIA / 'mods'}")
+    for name, action in entries.items():
+        print(f"    {action:8} {name}")
+    print(f"  Build: {ROOT / 'gradlew'} --no-daemon --max-workers=2 build; copy CityWorld jar -> mods/")
+    print(f"  Install: {INSTALLER} --installServer -> {run}")
+    print(f"  Write server.properties (BypassCity, cityworld:city, offline, 127.0.0.1:{GAME_PORT}, no RCON)")
+    print(f"  Set config/mtr.json server.webserverPort={WEB_PORT}; disable Create Track Map")
+    print(f"  Write user_jvm_args.txt (-Xms1G -Xmx{args.heap} -Dcityworld.mtrTelemetry=10), eula.txt and .n1-clone.json")
+    for path in (JAVA, INSTALLER, ROOT / "gradlew", COLLECTOR, WORLD / "level.dat", *(ARCADIA / tree for tree in TREES)):
+        if not path.exists():
+            raise RuntimeError(f"Required input is missing: {path}")
+    source_mods = ARCADIA / "mods"
+    actual = {p.name for p in source_mods.iterdir() if p.is_file() and p.name.endswith((".jar", ".jar.disabled"))}
+    if actual != entries.keys():
+        raise RuntimeError(f"Arcadia's mod filenames changed. Added: {sorted(actual - entries.keys())}. "
+                           f"Missing: {sorted(entries.keys() - actual)}. Review arcadia-mods.tsv.")
+    if digest(source_mods / MTR) != MTR_SHA:
+        raise RuntimeError("Arcadia's MTR jar differs from the pinned beta.2 jar")
+    print("  Preflight: source paths, Arcadia jar inventory and pinned MTR hash verified")
+    if args.dry_run:
+        return
+
+    if not args.accept_eula:
+        raise RuntimeError("Run with --accept-eula if you accept https://aka.ms/MinecraftEULA")
+    snapshot_stamp()  # Fail before build/install if the game still has the source open.
+    run.mkdir(parents=True)
+    if args.jar:  # a jar built elsewhere (e.g. a clean worktree at a commit), so no build here
+        jar = Path(args.jar).resolve()
+    else:
+        env = dict(os.environ, JAVA_HOME=JAVA.parent.parent.as_posix())
+        subprocess.run([os.environ["N1_BASH"], "./gradlew", "--no-daemon", "--max-workers=2",
+                        "build"], cwd=ROOT, env=env, check=True)
+        props = dict(line.split("=", 1) for line in (ROOT / "gradle.properties").read_text().splitlines()
+                     if "=" in line and not line.lstrip().startswith("#"))
+        jar = ROOT / "build/libs" / f"cityworld-{props['mod_version']}+mc{props['minecraft_version']}.jar"
+    if not jar.is_file():
+        raise RuntimeError(f"Build did not produce {jar}")
+    subprocess.run([str(JAVA), "-jar", str(INSTALLER), "--installServer"], cwd=run, check=True)
+    if not (run / WIN_ARGS).is_file():
+        raise RuntimeError(f"NeoForge installer did not produce {WIN_ARGS}")
+
+    stamp = snapshot_stamp()
+    copy_tree(WORLD, run / "BypassCity", "/XF", "session.lock")
+    for tree in TREES:
+        copy_tree(ARCADIA / tree, run / tree)
+    if snapshot_stamp() != stamp or digest(run / "BypassCity/level.dat") != stamp[1]:
+        raise RuntimeError("Source save changed during copying. Use a fresh --run-id with Arcadia closed.")
+    (run / "mods").mkdir(exist_ok=True)
+    for name, action in entries.items():
+        if action == "copy":
+            shutil.copy2(source_mods / name, run / "mods")
+    shutil.copy2(jar, run / "mods")
+    if digest(run / "mods" / MTR) != MTR_SHA:
+        raise RuntimeError("Copied MTR jar differs from the pinned beta.2 jar")
+    mtr_config = run / "config/mtr.json"
+    config = json.loads(mtr_config.read_text(encoding="utf-8"))
+    config["server"]["webserverPort"] = WEB_PORT
+    mtr_config.write_text(json.dumps(config, indent=2) + "\n", encoding="utf-8")
+    track_map = run / "config/create-track-map.json"
+    config = json.loads(track_map.read_text(encoding="utf-8"))
+    config["enable"] = False
+    track_map.write_text(json.dumps(config, indent=2) + "\n", encoding="utf-8")
+
+    (run / "server.properties").write_text(SERVER_PROPERTIES, encoding="ascii")
+    (run / "user_jvm_args.txt").write_text(
+        f"-Xms1G\n-Xmx{args.heap}\n-Dcityworld.mtrTelemetry=10\n"
+        "-Xlog:gc*:file=logs/n1-gc.log:time,uptime,level,tags:filecount=4,filesize=16M\n", encoding="ascii")
+    (run / "eula.txt").write_text("eula=true\n", encoding="ascii")
+    manifest = {"world_source": str(WORLD), "level_dat_sha256": stamp[1],
+                "neoforge": NEO, "mods": {p.name: digest(p) for p in sorted((run / "mods").glob("*.jar"))}}
+    (run / ".n1-clone.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+
+
+def ensure_ports_free():
+    for port in (GAME_PORT, WEB_PORT):
+        with socket.socket() as sock:
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+            try:
+                sock.bind(("0.0.0.0", port))
+            except OSError as error:
+                raise RuntimeError(f"TCP port {port} is already in use") from error
+
+
+def map_ready():
+    try:
+        request = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        with request.open(API + "/mtr/api/map/stations-and-routes?dimension=0", timeout=5) as res:
+            data = json.load(res)["data"]
+            return bool(data["stations"] and data["routes"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+
+
+def send(server, command):
+    server.stdin.write((command + "\n").encode("ascii"))
+    server.stdin.flush()
+
+
+def shutdown(server):
+    if server.poll() is not None:
+        return
+    print(f"Sending stop to PID {server.pid}")
+    try:
+        send(server, "stop")
+        server.wait(timeout=180)
+    except (OSError, subprocess.TimeoutExpired, KeyboardInterrupt):
+        print(f"Console shutdown failed or was interrupted. Terminating owned PID {server.pid}.", file=sys.stderr)
+        if server.poll() is None:
+            server.kill()
+        server.wait()
+
+
+def sweep(run, args, steps):
+    world = run / "BypassCity"
+    logs = run / "logs"
+    console = logs / "n1-console.log"
+    telemetry = logs / "cityworld-mtr-telemetry.jsonl"
+    override = world / "data/cityworld_mtr_headway.txt"
+    stop = run / "stop.request"
+    pid_file = run / "server.pid"
+    minutes = len(steps) * args.minutes + len(steps) * args.command_timeout / 60 + 2
+    collect = [sys.executable, "-I", "-u", str(COLLECTOR), "collect", "--api", f"n1={API}",
+               "--dump", f"n1={logs / 'cityworld-mtr-trains.txt'}", "--minutes", str(minutes),
+               "--every", str(args.every), "--out", str(run / "collector")]
+    command = [str(JAVA), "@user_jvm_args.txt", f"@{WIN_ARGS.as_posix()}", "--nogui"]
+    print(f"Run {'dry run' if args.dry_run else 'plan'}\n  Launch: {subprocess.list2cmdline(command)}")
+    print(f"  PID: {pid_file}\n  Wait for Done, MTR routes, and telemetry")
+    print(f"  Collector: {subprocess.list2cmdline(collect)}")
+    for headway, rate in steps:
+        print(f"  cityworld trains headway {headway} -> Local frequency {rate}, hold {args.minutes:g} min")
+    print(f"  Steps: {run / 'n1-steps.jsonl'}\n  Shutdown: send stop to owned console")
+    if args.dry_run:
+        return
+
+    manifest = json.loads((run / ".n1-clone.json").read_text(encoding="utf-8"))
+    safe_world = world.resolve() == world and (world / "level.dat").resolve() == world / "level.dat"
+    if (not safe_world or not (world / "mtr/minecraft/overworld/depots").is_dir()
+            or digest(world / "level.dat") != manifest["level_dat_sha256"]):
+        raise RuntimeError("Run directory does not contain the untouched N1 clone")
+    if ({p.name: digest(p) for p in (run / "mods").glob("*.jar")} != manifest["mods"]
+            or manifest["mods"].get(MTR) != MTR_SHA or manifest["neoforge"] != NEO
+            or (run / "server.properties").read_text() != SERVER_PROPERTIES
+            or json.loads((run / "config/mtr.json").read_text(encoding="utf-8"))["server"]["webserverPort"] != WEB_PORT):
+        raise RuntimeError("Prepared mods or server configuration changed. Use a fresh --run-id.")
+    ensure_ports_free()
+    # Exclusive create protects the snapshot and its log filenames against concurrent/repeated starts.
+    with (run / ".started").open("x"):
+        pass
+    logs.mkdir(exist_ok=True)
+    print(f"Waiting for startup. Follow {console}")
+
+    with console.open("xb") as output, console.open("rb") as reader:
+        server = subprocess.Popen(command, cwd=run, stdin=subprocess.PIPE, stdout=output,
+                                  stderr=subprocess.STDOUT, creationflags=subprocess.CREATE_NEW_PROCESS_GROUP)
+        collector = None
+
+        def check():
+            if stop.exists():
+                raise KeyboardInterrupt
+            if server.poll() is not None:
+                raise RuntimeError(f"Server exited {server.returncode}. See {console}")
+            if collector is not None and collector.poll() is not None:
+                raise RuntimeError(f"Collector exited {collector.returncode}. See {logs / 'n1-collector.log'}")
+
+        def log_until(pattern, timeout):
+            deadline = time.monotonic() + timeout
+            while time.monotonic() < deadline:
+                check()
+                offset = reader.tell()
+                line = reader.readline()
+                if not line.endswith(b"\n"):
+                    reader.seek(offset)
+                    time.sleep(0.25)
+                    continue
+                match = pattern.search(line.decode("utf-8", errors="replace"))
+                if match:
+                    return match
+            raise RuntimeError(f"Timed out waiting for {pattern.pattern}. See {console}")
+
+        try:
+            pid_file.write_text(f"{server.pid}\n", encoding="ascii")
+            log_until(re.compile(r"Done \([\d.]+s\)! For help"), args.startup_timeout)
+            deadline = time.monotonic() + args.command_timeout
+            while True:
+                check()
+                if telemetry.is_file() and map_ready():
+                    break
+                if time.monotonic() >= deadline:
+                    raise RuntimeError(f"MTR map/CityWorld telemetry did not become ready. See {console}")
+                time.sleep(1)
+            with (logs / "n1-collector.log").open("x") as output_collect:
+                env = dict(os.environ, no_proxy="localhost,127.0.0.1")
+                collector = subprocess.Popen(collect, cwd=run, stdout=output_collect, stderr=subprocess.STDOUT,
+                                             creationflags=subprocess.CREATE_NEW_PROCESS_GROUP, env=env)
+            with (run / "n1-steps.jsonl").open("x", encoding="utf-8") as step_log:
+                for headway, rate in steps:
+                    check()
+                    reader.seek(0, os.SEEK_END)
+                    send(server, f"cityworld trains headway {headway}")
+                    result = log_until(re.compile(rf"CityWorld: headway {headway} s; the trains of (\d+) depot"
+                                                  r"|CityWorld: (?:setting the headway failed|could not set depots to the headway)"
+                                                  r"|Could not set the headway"), args.command_timeout)
+                    if not result.group(1) or int(result.group(1)) == 0 or override.read_text().strip() != str(headway):
+                        raise RuntimeError(f"Headway command did not reset any depots at {headway} s. See {console}")
+                    start = time.time_ns() // 1_000_000
+                    print(f"Holding {headway} s (frequency {rate}) for {args.minutes:g} min")
+                    deadline = time.monotonic() + args.minutes * 60
+                    try:
+                        while time.monotonic() < deadline:
+                            check()
+                            time.sleep(max(0, min(1, deadline - time.monotonic())))
+                        check()
+                    finally:
+                        step_log.write(json.dumps(dict(headway=headway, frequency=rate, start_wall_ms=start,
+                                                       end_wall_ms=time.time_ns() // 1_000_000)) + "\n")
+                        step_log.flush()
+            print("All headway steps finished")
+        finally:
+            try:
+                if collector is not None and collector.poll() is None:
+                    collector.terminate()
+                    collector.wait()
+            finally:
+                shutdown(server)
+                server.stdin.close()
+                pid_file.unlink(missing_ok=True)
+    if server.returncode != 0:
+        raise RuntimeError(f"Server shutdown exited {server.returncode}. See {console}")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("action", choices=("setup", "run"))
+    parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument("--accept-eula", action="store_true", help="accept the Minecraft EULA on first setup")
+    parser.add_argument("--run-id", default="n1", help="single directory name under the checkout's ignored run/")
+    parser.add_argument("--heap", default="4G", help="server max heap at setup, e.g. 4G")
+    parser.add_argument("--headways", type=int, nargs="+", default=DEFAULT_HEADWAYS)
+    parser.add_argument("--minutes", type=float, default=25, help="hold minutes per step")
+    parser.add_argument("--startup-timeout", type=int, default=1200, help="seconds to Minecraft Done")
+    parser.add_argument("--command-timeout", type=int, default=180, help="seconds for MTR readiness or reset")
+    parser.add_argument("--jar", help="use this CityWorld jar instead of building the checkout")
+    parser.add_argument("--every", type=int, default=30, help="collector poll seconds")
+    parser.add_argument("--stop", action="store_true", help="request graceful shutdown of this run from another shell")
+    args = parser.parse_args()
+    if not re.fullmatch(r"n1(?:-[a-zA-Z0-9_-]+)?", args.run_id):
+        parser.error("--run-id must be n1 or start with n1- and contain only letters, digits, underscores and hyphens")
+    if not re.fullmatch(r"[1-9]\d*G", args.heap):
+        parser.error("--heap must be a positive whole number of GiB, e.g. 4G")
+    if not math.isfinite(args.minutes) or min(args.minutes, args.startup_timeout, args.command_timeout, *args.headways) <= 0:
+        parser.error("headways, duration, and timeouts must be positive")
+    steps = [(h, frequency(h)) for h in args.headways]
+    if len({rate for _, rate in steps}) != len(steps):
+        parser.error(f"use headways that map to distinct frequencies, got {steps}")
+
+    run = ROOT / "run" / args.run_id
+    if run.resolve() != run:
+        parser.error(f"run directory must stay inside the checkout: {run}")
+    if args.stop:
+        if args.action != "run" or args.dry_run or not (run / "server.pid").is_file():
+            parser.error("--stop requires a running N1 server with the same --run-id")
+        (run / "stop.request").touch()
+        print(f"Requested shutdown via {run / 'stop.request'}")
+        return
+    if args.action == "setup" or not (run / ".n1-clone.json").is_file():
+        setup(run, args)
+    if args.action == "run":
+        sweep(run, args, steps)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except KeyboardInterrupt:
+        sys.exit("N1 interrupted. See the run directory for partial data.")
+    except (OSError, RuntimeError, ValueError, subprocess.CalledProcessError) as error:
+        sys.exit(f"N1: {error}")
