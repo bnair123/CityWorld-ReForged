@@ -1156,7 +1156,7 @@ the suggestion but I can switch between the 2".
 - *Not yet:* in game, and a dev server (`PROBE=trip` plans both ways headlessly), because the game held 29 of 31 GB.
   The street routes of the walks, the guidance, the chat lines and the key are compiled, not seen.
 
-**Round 34 (2026-12-01, mc1.21.1 `5c8410bf`, built `cityworld-7.4-dev-round34`, not yet in Arcadia): no Intercity
+**Round 34 (2026-12-01, mc1.21.1 `5c8410bf`, Arcadia `cityworld-7.4-dev-round34`): no Intercity
 that turns back partway; faster turn-back pockets.** bnair: "Do 1 and 2 and we shall see if its enough before doing 3".
 - *Symptom (BypassCity):* the Silverham corridor ran minutes late. L25, L47 and IC32 share Shorewick, and IC32 turned
   back there partway along its run, so its trains crossed the station twice. Shorewick's single pocket took 3.7 turns a
