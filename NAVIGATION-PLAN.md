@@ -1107,6 +1107,28 @@ old worlds do not matter).
   never-answered depot carries, so Silverham is asked on the next start. Self-test PASS (232); exact exit/halt check
   0 (control 2).
 
+**Round 33 (2026-12-01, mc1.21.1 `32e17d6e`, Arcadia `cityworld-7.4-dev-round33`): MTR's depot paths found by a shortest-time search.**
+- *Symptom:* on BypassCity, 21 railway depots had no path after over an hour of play (the server about 20 s behind every
+  35 s, all in MTR's `SidingPathFinder`), although a hop check of the save that reverses on turn-back rails found every
+  hop reachable (0 missing).
+- *Cause (MTR 4.1.0-beta.2, read from the bytecode):* `PathFinder.findPath` is a depth-first search meant to head for the
+  goal, but its score is `(distance gained) / (milliseconds)` in whole numbers, 0 for every rail (trains cover well under
+  a block a millisecond), so it is blind, in hash order. Each step also re-adds the whole path so far. A node is skipped
+  only when reached later than before (equal times pass), and after each path found it starts again from the start.
+  With round 32's turn-back rails at nearly every station (630 points), a wrong turn can go anywhere in the network.
+- *Measured:* a replay of MTR's search over BypassCity's save (`mtrpf.py`, scratch) found none of Ravenridge Depot's
+  nine hops within 300,000 steps, the path held about 5,000 rails deep; without the turn-back rails the hops that need no
+  reversal finish in 45,000–117,000 steps. A dev server on BypassCity's level.dat (fresh world, `trains build 8500` at
+  -1254 1494, 30 depots asked) reproduced the game: 21 depots without a path after 12 minutes, 18 s stalls every 33 s.
+- *Fix:* a `@Pseudo` mixin on `org.mtr.core.path.PathFinder.findPath` (CityWorld's first mixin, `cityworld.mixins.json`,
+  `required: false`) answers `SidingPathFinder` calls in one call with Dijkstra over MTR's own `getConnections` (same
+  moves, turn-backs and speeds; cost `duration + waitingTime`; ties to fewer moves, as MTR keeps), through reflection
+  (`integration/mtr/MtrFastPath`). Anything unexpected hands the call back to MTR's search; `-Dcityworld.mtrFastPath=false`
+  turns it off.
+- *Result, same dev copy and command:* every depot had its path at the first train dump after the ask (44 s); 19, 30,
+  50, 71 trains on routes in the next four minutes; one 18 s stall at the ask (as before the fix: CityWorld's sending),
+  none after. Self-test PASS (232); exact exit/halt check 0 (control 2).
+
 **Known, left for later** (each is a planning change or rare):
 - A railway candidate can reach past the `touching` pad box, which would leave gaps in its trackbed.
 - A planning failure in `line()`/`planned()` is re-planned by every chunk.
