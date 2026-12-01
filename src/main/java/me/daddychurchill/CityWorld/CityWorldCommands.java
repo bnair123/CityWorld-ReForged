@@ -1,9 +1,11 @@
 package me.daddychurchill.CityWorld;
 
+import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 
 import com.mojang.brigadier.CommandDispatcher;
+import com.mojang.brigadier.arguments.IntegerArgumentType;
 import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.brigadier.context.CommandContext;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
@@ -119,7 +121,39 @@ public final class CityWorldCommands {
                 .requires(CityWorldPermissions.check(CityWorldPermissions.TELEPORT))
                 .executes(ctx -> teleport(ctx, CITY, "Entering the city..."))
                 .then(Commands.literal("leave")
-                        .executes(ctx -> teleport(ctx, Level.OVERWORLD, "Leaving CityWorld... come back soon!"))));
+                        .executes(ctx -> teleport(ctx, Level.OVERWORLD, "Leaving CityWorld... come back soon!")))
+                // the MTR trains (7.4 round 31): which cars IC and ICE trains run with
+                .then(Commands.literal("trains").requires(src -> src.hasPermission(2))
+                        .then(Commands.literal("intercity")
+                                .executes(ctx -> {
+                                    ctx.getSource().sendSuccess(() -> Component.literal("IC and ICE cars: "
+                                            + me.daddychurchill.CityWorld.integration.mtr.MtrStations.intercityChoice()
+                                            + " (uk, icng, world or a preset name)"), false);
+                                    return 1;
+                                })
+                                .then(Commands.argument("cars", StringArgumentType.word())
+                                        .suggests((ctx, b) -> SharedSuggestionProvider.suggest(List.of("uk", "icng", "world"), b))
+                                        .executes(CityWorldCommands::switchIntercity)))
+                        // every planned service in an area sent to MTR, with no player there
+                        .then(Commands.literal("build")
+                                .executes(ctx -> say(ctx, me.daddychurchill.CityWorld.integration.mtr.MtrStations.buildStatus()))
+                                .then(Commands.literal("stop")
+                                        .executes(ctx -> say(ctx, me.daddychurchill.CityWorld.integration.mtr.MtrStations.stopBuild())))
+                                .then(Commands.argument("radius", IntegerArgumentType.integer(256, 30000))
+                                        .executes(CityWorldCommands::startBuild)))
+                        // a headway for every depot now (0: the world's own)
+                        .then(Commands.literal("headway")
+                                .executes(ctx -> say(ctx, "Headway: " + (me.daddychurchill.CityWorld.integration.mtr.MtrStations.headwayOverride() == 0
+                                        ? "the world's own" : me.daddychurchill.CityWorld.integration.mtr.MtrStations.headwayOverride() + " s")))
+                                .then(Commands.argument("seconds", IntegerArgumentType.integer(0, 600))
+                                        .executes(CityWorldCommands::setHeadway)))
+                        // headways tried in turn from a clean start, the densest that runs clean kept
+                        .then(Commands.literal("sweep")
+                                .executes(ctx -> say(ctx, me.daddychurchill.CityWorld.integration.mtr.MtrStations.sweepStatus()))
+                                .then(Commands.literal("stop")
+                                        .executes(ctx -> say(ctx, me.daddychurchill.CityWorld.integration.mtr.MtrStations.stopSweep())))
+                                .then(Commands.argument("headways", StringArgumentType.greedyString())
+                                        .executes(CityWorldCommands::startSweep)))));
 
         dispatcher.register(Commands.literal("cityschem")
                 .requires(CityWorldPermissions.check(CityWorldPermissions.SCHEMATIC))
@@ -1045,6 +1079,72 @@ public final class CityWorldCommands {
     }
 
     // ------------------------------------------------------------------ /cityworld [leave]
+
+    private static int say(CommandContext<CommandSourceStack> ctx, String text) {
+        ctx.getSource().sendSuccess(() -> Component.literal(text), false);
+        return 1;
+    }
+
+    private static int startBuild(CommandContext<CommandSourceStack> ctx) {
+        try {
+            var pos = ctx.getSource().getPosition();
+            return say(ctx, me.daddychurchill.CityWorld.integration.mtr.MtrStations.startBuild(ctx.getSource().getLevel(),
+                    (int) Math.floor(pos.x), (int) Math.floor(pos.z), IntegerArgumentType.getInteger(ctx, "radius")));
+        } catch (Exception e) {
+            ctx.getSource().sendFailure(Component.literal("Could not start the build: " + e.getMessage()));
+            return 0;
+        }
+    }
+
+    private static int setHeadway(CommandContext<CommandSourceStack> ctx) {
+        int seconds = IntegerArgumentType.getInteger(ctx, "seconds");
+        try {
+            me.daddychurchill.CityWorld.integration.mtr.MtrStations.setHeadway(ctx.getSource().getServer(),
+                    ctx.getSource().getLevel(), seconds);
+            return say(ctx, (seconds == 0 ? "Headway back to the world's own" : "Headway " + seconds + " s")
+                    + "; every CityWorld depot's trains start again from the yards");
+        } catch (Exception e) {
+            ctx.getSource().sendFailure(Component.literal("Could not set the headway: " + e.getMessage()));
+            return 0;
+        }
+    }
+
+    /** {@code /cityworld trains sweep 67 50 40 [20m]}: the headways in seconds, and minutes each (default 20). */
+    private static int startSweep(CommandContext<CommandSourceStack> ctx) {
+        List<Integer> headways = new java.util.ArrayList<>();
+        int window = 20;
+        for (String word : StringArgumentType.getString(ctx, "headways").trim().split("\\s+")) {
+            try {
+                if (word.endsWith("m"))
+                    window = Integer.parseInt(word.substring(0, word.length() - 1));
+                else
+                    headways.add(Integer.parseInt(word));
+            } catch (NumberFormatException e) {
+                ctx.getSource().sendFailure(Component.literal("Not a number of seconds (or minutes, as 20m): " + word));
+                return 0;
+            }
+        }
+        try {
+            return say(ctx, me.daddychurchill.CityWorld.integration.mtr.MtrStations.startSweep(ctx.getSource().getServer(),
+                    ctx.getSource().getLevel(), headways, window));
+        } catch (Exception e) {
+            ctx.getSource().sendFailure(Component.literal("Could not start the sweep: " + e.getMessage()));
+            return 0;
+        }
+    }
+
+    private static int switchIntercity(CommandContext<CommandSourceStack> ctx) {
+        String cars = StringArgumentType.getString(ctx, "cars").toLowerCase(Locale.ROOT);
+        try {
+            String done = me.daddychurchill.CityWorld.integration.mtr.MtrStations.switchIntercity(
+                    ctx.getSource().getServer(), ctx.getSource().getLevel(), cars);
+            ctx.getSource().sendSuccess(() -> Component.literal(done), true);
+            return 1;
+        } catch (Exception e) {
+            ctx.getSource().sendFailure(Component.literal("Could not switch the IC/ICE cars: " + e.getMessage()));
+            return 0;
+        }
+    }
 
     private static int teleport(CommandContext<CommandSourceStack> ctx, ResourceKey<Level> destination,
             String message) throws CommandSyntaxException {

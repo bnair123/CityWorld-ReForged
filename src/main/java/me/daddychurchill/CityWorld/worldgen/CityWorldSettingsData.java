@@ -650,7 +650,7 @@ public record CityWorldSettingsData(
             int headway, Trains trains, boolean capTrains, int fareZone, int hubReach) {
 
         public static final Railways DEFAULT = new Railways(java.util.Optional.empty(), 2, 0.025, 32, 6, 10, 6, 10, 96, 0,
-                java.util.Optional.empty(), 50, Trains.DEFAULT, true, 0, 12000);
+                java.util.Optional.empty(), 67, Trains.DEFAULT, true, 0, 12000);
 
         public static final Codec<Railways> CODEC = RecordCodecBuilder.create(i -> i.group(
                 Codec.BOOL.optionalFieldOf("enabled").forGetter(Railways::enabled),
@@ -664,7 +664,7 @@ public record CityWorldSettingsData(
                 Codec.intRange(32, 256).optionalFieldOf("stationLength", 96).forGetter(Railways::stationLength),
                 Codec.intRange(0, 3).optionalFieldOf("platformHeight", 0).forGetter(Railways::platformHeight),
                 Codec.BOOL.optionalFieldOf("metro").forGetter(Railways::metro),
-                Codec.intRange(0, 1800).optionalFieldOf("headway", 50).forGetter(Railways::headway),
+                Codec.intRange(0, 1800).optionalFieldOf("headway", 67).forGetter(Railways::headway),
                 Trains.CODEC.optionalFieldOf("trains", Trains.DEFAULT).forGetter(Railways::trains),
                 Codec.BOOL.optionalFieldOf("capTrains", true).forGetter(Railways::capTrains),
                 Codec.intRange(0, 100000).optionalFieldOf("fareZone", 0).forGetter(Railways::fareZone),
