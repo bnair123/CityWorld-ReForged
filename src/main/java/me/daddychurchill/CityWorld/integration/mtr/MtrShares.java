@@ -62,7 +62,12 @@ final class MtrShares {
                 if (!call.stops() || Railways.key(call.hub().site()) != here)
                     continue;
                 int weight = service.kind() == MtrServices.Kind.LOCAL ? 2 : 1;
-                if (call.in() == 0 || call.out() == 0 || call.turnsBack()) {
+                if (hub.pockets())
+                    // a bypass station with turn-back pockets (7.4 round 32): a train ending or turning back here
+                    // arrives on one side and leaves from the other, like one passing through, and reverses off
+                    // the platforms
+                    through.add(new Through(service.id(), weight));
+                else if (call.in() == 0 || call.out() == 0 || call.turnsBack()) {
                     // starts, ends or turns back: the innermost platform of the side it arrives at, both ways
                     int arrives = call.in() == 0 ? -call.out() * s : -call.in() * s;
                     if (Integer.signum(arrives) == side)

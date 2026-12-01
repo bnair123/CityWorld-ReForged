@@ -142,6 +142,21 @@ public final class MtrStations {
     }
 
     /**
+     * The station a platform of a run belongs to: the call whose station's box holds it (a call turning back at a
+     * bypass station gives two platforms each way, so the index alone no longer says), else the call at {@code k}.
+     */
+    private static me.daddychurchill.CityWorld.worldgen.Railways.Hub hubOf(List<MtrServices.Call> calls, JsonObject platform,
+            int k) {
+        double[] m = mid(platform);
+        for (MtrServices.Call c : calls) {
+            var h = c.hub();
+            if (m[0] >= h.minX() && m[0] <= h.maxX() && m[1] >= h.minZ() && m[1] <= h.maxZ())
+                return h;
+        }
+        return calls.get(Math.max(0, Math.min(calls.size() - 1, k))).hub();
+    }
+
+    /**
      * Mends a service's platforms on MTR's own rails: the train's whole round (yard, each stop out, each stop back,
      * yard) is walked hop by hop, and a platform the previous one doesn't reach is swapped for another platform of that
      * station that it does (and that reaches the next stop, where one does). TRUE when every hop has a path, FALSE when
@@ -172,7 +187,7 @@ public final class MtrStations {
                 prev = chain.get(k);
                 continue;
             }
-            var hub = calls.get(k < n ? k : n - 1 - (k - n)).hub();
+            var hub = hubOf(calls, was.get(k), k < n ? k : n - 1 - (k - n));
             List<JsonObject> others = inBox(platforms, new int[] { hub.minX(), hub.minZ(), hub.maxX(), hub.maxZ() });
             double[] m = mid(was.get(k));
             others.sort(java.util.Comparator.comparingDouble(p -> Math.abs(mid(p)[0] - m[0]) + Math.abs(mid(p)[1] - m[1])));
@@ -1747,6 +1762,11 @@ public final class MtrStations {
                                 break;
                             }
                             out.add(pair[0]);
+                            if (pair.length == 4) {
+                                // turning back at a bypass station's pocket: in at one platform, out from another
+                                out.add(pair[2]);
+                                back.add(0, pair[3]);
+                            }
                             back.add(0, pair[1]);
                         }
                         outStops.add(out);
@@ -2208,6 +2228,8 @@ public final class MtrStations {
             me.daddychurchill.CityWorld.worldgen.Railways.Depot depot) {
         var hub = call.hub();
         int s = hub.side();
+        if (hub.pockets())
+            return pocketPlatforms(rw, platforms, call, service);
         double outSide, backSide;
         boolean through = false;
         if (call.in() == 0) {
@@ -2233,6 +2255,33 @@ public final class MtrStations {
             out = pickPlatform(platforms, hub, outSide, null);
             back = pickPlatform(platforms, hub, backSide, null);
         }
+        return out == null || back == null ? null : new JsonObject[] { out, back };
+    }
+
+    /**
+     * A stop's platforms at a bypass station with turn-back pockets (7.4 round 32): every platform is reached from
+     * either end, so each train stops on the side of the way it is running, shared out by load (MtrShares) whether it
+     * passes through, starts, ends or turns back. A train that ends or turns back here arrives on one side, reverses
+     * in the pocket past the platforms and leaves from the other side: where it turns back on its way, two platforms
+     * each way ({arriving out, arriving back, leaving out, leaving back}).
+     */
+    private static JsonObject[] pocketPlatforms(me.daddychurchill.CityWorld.worldgen.Railways rw,
+            List<JsonObject> platforms, MtrServices.Call call, long service) {
+        var hub = call.hub();
+        int s = hub.side();
+        java.util.function.IntFunction<JsonObject> on = side -> pickPlatform(platforms, hub, side,
+                n -> MtrShares.slot(rw, hub, service, side, n));
+        if (call.turnsBack()) {
+            // both ways in by end in (on its arriving side) and out by the same end (on the other side)
+            int arrive = -call.in() * s > 0 ? 1 : -1;
+            JsonObject in = on.apply(arrive), out = on.apply(-arrive);
+            return in == null || out == null ? null : new JsonObject[] { in, in, out, out };
+        }
+        // out: leaving by end out (on side out * s); in: arriving by end in (on side -in * s); a train coming back runs
+        // the other way
+        int outSide = call.out() != 0 ? (call.out() * s > 0 ? 1 : -1) : (-call.in() * s > 0 ? 1 : -1);
+        int backSide = call.in() != 0 ? (call.in() * s > 0 ? 1 : -1) : (-call.out() * s > 0 ? 1 : -1);
+        JsonObject out = on.apply(outSide), back = on.apply(backSide);
         return out == null || back == null ? null : new JsonObject[] { out, back };
     }
 
@@ -2320,7 +2369,7 @@ public final class MtrStations {
      * trains taken off so the timetable starts clean from the yards (no path search).
      */
     public static void setHeadway(MinecraftServer server, ServerLevel level, int headway) throws Exception {
-        if (api == null || broken)
+        if (!apiLoaded())
             throw new IllegalStateException("MTR is not loaded");
         loadOffered(server);
         headwayOverride = Math.max(0, headway);
@@ -2469,7 +2518,7 @@ public final class MtrStations {
 
     /** Start building every service within {@code radius} (a square) of x, z; what was started. */
     public static String startBuild(ServerLevel level, int x, int z, int radius) {
-        if (api == null || broken)
+        if (!apiLoaded())
             throw new IllegalStateException("MTR is not loaded");
         if (!(level.getChunkSource().getGenerator() instanceof me.daddychurchill.CityWorld.worldgen.CityWorldChunkGenerator gen)
                 || gen.railways() == null)
@@ -2806,7 +2855,7 @@ public final class MtrStations {
      * them. Returns what was done, or throws with why not.
      */
     public static String switchIntercity(MinecraftServer server, ServerLevel level, String choice) throws Exception {
-        if (api == null || broken)
+        if (!apiLoaded())
             throw new IllegalStateException("MTR is not loaded");
         loadOffered(server);
         var train = intercityTrain(choice);
@@ -2947,6 +2996,23 @@ public final class MtrStations {
     }
 
     // --- MTR, by reflection --------------------------------------------------------------------------
+
+    /**
+     * Whether MTR's API can be reached, made on first use: a command in a world where nothing has been offered to MTR
+     * yet (a new world, nobody near a station) found none, and the build refused to start ("MTR is not loaded").
+     */
+    private static boolean apiLoaded() {
+        if (broken)
+            return false;
+        if (api == null)
+            try {
+                api = new Api();
+            } catch (Throwable t) {
+                CityWorldMod.LOGGER.warn("CityWorld: MTR's API is not there: {}", t.toString());
+                return false;
+            }
+        return true;
+    }
 
     /** The few MTR members used, found once. */
     private static final class Api {

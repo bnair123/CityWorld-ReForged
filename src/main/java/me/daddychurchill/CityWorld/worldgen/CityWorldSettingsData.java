@@ -478,19 +478,20 @@ public record CityWorldSettingsData(
      * a style that IS a terrain (floating, flooded, dunes, astral, maze, nature, metro) ignores it.
      */
     public record Cities(boolean vanillaTerrain, int spacing, int districts, int districtsVariance, int levelRange,
-            double maxWater, double minNear, boolean rivers, Oceans oceans, Highways highways, Railways railways) {
+            double maxWater, double minNear, boolean rivers, Oceans oceans, Highways highways, Railways railways,
+            Transit transit) {
 
         /**
          * {@code rivers} (CityWorld's own terrain, {@code worldgen/RiverNetwork}) defaults OFF so a world saved before
          * rivers existed never grows one that stops dead at the chunks it already has; the presets turn it on.
          */
         public static final Cities DEFAULT = new Cities(false, 2048, 3, 1, 40, 0.35, 0.75, false, Oceans.DEFAULT,
-                Highways.DEFAULT, Railways.DEFAULT);
+                Highways.DEFAULT, Railways.DEFAULT, Transit.DEFAULT);
 
         public Cities(boolean vanillaTerrain, int spacing, int districts, int districtsVariance, int levelRange,
                 double maxWater, double minNear, boolean rivers) {
             this(vanillaTerrain, spacing, districts, districtsVariance, levelRange, maxWater, minNear, rivers, Oceans.DEFAULT,
-                    Highways.DEFAULT, Railways.DEFAULT);
+                    Highways.DEFAULT, Railways.DEFAULT, Transit.DEFAULT);
         }
 
         public static final Codec<Cities> CODEC = RecordCodecBuilder.create(i -> i.group(
@@ -504,48 +505,49 @@ public record CityWorldSettingsData(
                 Codec.BOOL.optionalFieldOf("rivers", false).forGetter(Cities::rivers),
                 Oceans.CODEC.optionalFieldOf("oceans", Oceans.DEFAULT).forGetter(Cities::oceans),
                 Highways.CODEC.optionalFieldOf("highways", Highways.DEFAULT).forGetter(Cities::highways),
-                Railways.CODEC.optionalFieldOf("railways", Railways.DEFAULT).forGetter(Cities::railways)
+                Railways.CODEC.optionalFieldOf("railways", Railways.DEFAULT).forGetter(Cities::railways),
+                Transit.CODEC.optionalFieldOf("transit", Transit.DEFAULT).forGetter(Cities::transit)
         ).apply(i, Cities::new));
 
         public Cities withVanillaTerrain(boolean v) {
-            return new Cities(v, spacing, districts, districtsVariance, levelRange, maxWater, minNear, rivers, oceans, highways, railways);
+            return new Cities(v, spacing, districts, districtsVariance, levelRange, maxWater, minNear, rivers, oceans, highways, railways, transit);
         }
 
         public Cities withSpacing(int v) {
-            return new Cities(vanillaTerrain, v, districts, districtsVariance, levelRange, maxWater, minNear, rivers, oceans, highways, railways);
+            return new Cities(vanillaTerrain, v, districts, districtsVariance, levelRange, maxWater, minNear, rivers, oceans, highways, railways, transit);
         }
 
         public Cities withDistricts(int v) {
-            return new Cities(vanillaTerrain, spacing, v, districtsVariance, levelRange, maxWater, minNear, rivers, oceans, highways, railways);
+            return new Cities(vanillaTerrain, spacing, v, districtsVariance, levelRange, maxWater, minNear, rivers, oceans, highways, railways, transit);
         }
 
         public Cities withDistrictsVariance(int v) {
-            return new Cities(vanillaTerrain, spacing, districts, v, levelRange, maxWater, minNear, rivers, oceans, highways, railways);
+            return new Cities(vanillaTerrain, spacing, districts, v, levelRange, maxWater, minNear, rivers, oceans, highways, railways, transit);
         }
 
         public Cities withRivers(boolean v) {
-            return new Cities(vanillaTerrain, spacing, districts, districtsVariance, levelRange, maxWater, minNear, v, oceans, highways, railways);
+            return new Cities(vanillaTerrain, spacing, districts, districtsVariance, levelRange, maxWater, minNear, v, oceans, highways, railways, transit);
         }
 
         public Cities withLevelRange(int v) {
-            return new Cities(vanillaTerrain, spacing, districts, districtsVariance, v, maxWater, minNear, rivers, oceans, highways, railways);
+            return new Cities(vanillaTerrain, spacing, districts, districtsVariance, v, maxWater, minNear, rivers, oceans, highways, railways, transit);
         }
 
         public Cities withMaxWater(double v) {
             return new Cities(vanillaTerrain, spacing, districts, districtsVariance, levelRange,
-                    Math.max(0.0, Math.min(1.0, v)), minNear, rivers, oceans, highways, railways);
+                    Math.max(0.0, Math.min(1.0, v)), minNear, rivers, oceans, highways, railways, transit);
         }
 
         public Cities withHighways(Highways v) {
-            return new Cities(vanillaTerrain, spacing, districts, districtsVariance, levelRange, maxWater, minNear, rivers, oceans, v, railways);
+            return new Cities(vanillaTerrain, spacing, districts, districtsVariance, levelRange, maxWater, minNear, rivers, oceans, v, railways, transit);
         }
 
         public Cities withRailways(Railways v) {
-            return new Cities(vanillaTerrain, spacing, districts, districtsVariance, levelRange, maxWater, minNear, rivers, oceans, highways, v);
+            return new Cities(vanillaTerrain, spacing, districts, districtsVariance, levelRange, maxWater, minNear, rivers, oceans, highways, v, transit);
         }
 
         public Cities withOceans(Oceans v) {
-            return new Cities(vanillaTerrain, spacing, districts, districtsVariance, levelRange, maxWater, minNear, rivers, v, highways, railways);
+            return new Cities(vanillaTerrain, spacing, districts, districtsVariance, levelRange, maxWater, minNear, rivers, v, highways, railways, transit);
         }
     }
 
@@ -686,6 +688,25 @@ public record CityWorldSettingsData(
         public boolean metroFor(boolean byDefault) {
             return metro.orElse(byDefault);
         }
+    }
+
+    /**
+     * Railway stations and services that change with 7.4's round 32 (a world stamped 78 or later has both on;
+     * {@code CityWorldChunkGenerator.MADE_WITH_BYPASS}). {@code bypassStations}: a through station gets two tracks
+     * through its middle with no platform, so a train that does not stop there passes one that does, and where trains
+     * end or turn back (a big city, or three or more lines) a turn-back pocket past each end of the platforms, between
+     * the through tracks. It moves stations, so never turn it on in a world whose stations are built.
+     * {@code looseIntercity}: an Intercity also runs where it would call at only its two ends, as long as it passes a
+     * station, and it calls at junctions of three lines in cities of 400 blocks or more; only what MTR is
+     * given changes, so an older world may turn it on (more fast trains, on track that may not have the room).
+     */
+    public record Transit(java.util.Optional<Boolean> bypassStations, java.util.Optional<Boolean> looseIntercity) {
+        public static final Transit DEFAULT = new Transit(java.util.Optional.empty(), java.util.Optional.empty());
+
+        public static final Codec<Transit> CODEC = RecordCodecBuilder.create(i -> i.group(
+                Codec.BOOL.optionalFieldOf("bypassStations").forGetter(Transit::bypassStations),
+                Codec.BOOL.optionalFieldOf("looseIntercity").forGetter(Transit::looseIntercity)
+        ).apply(i, Transit::new));
     }
 
     /**

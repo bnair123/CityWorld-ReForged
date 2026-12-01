@@ -181,7 +181,7 @@ public class CityWorldChunkGenerator extends ChunkGenerator {
      * The stamp a world made now carries ({@link #madeWith}): 73, for 7.3. The first stamp was a bare 7 (7.0 to
      * 7.2); from 7.3 it is major x 10 + minor, so every later one sorts after it.
      */
-    public static final int MADE_WITH = 77;
+    public static final int MADE_WITH = 78;
 
     /** The first stamp with deep oceans and highways (7.0). */
     public static final int MADE_WITH_OCEANS = 7;
@@ -207,6 +207,13 @@ public class CityWorldChunkGenerator extends ChunkGenerator {
      * central city's station is wider, so an older world, whose station may be built already, has none.
      */
     public static final int MADE_WITH_HUB = 77;
+
+    /**
+     * The first stamp with bypass stations and the looser Intercity rule (7.4 round 32, {@code transit} settings):
+     * a through station's middle tracks carry trains that do not stop, and turn-back pockets lie past its platforms.
+     * That moves stations, so an older world keeps its own.
+     */
+    public static final int MADE_WITH_BYPASS = 78;
 
     /**
      * The world's stamp: the CityWorld version it was created with (the world presets and the Customize screen
@@ -792,10 +799,15 @@ public class CityWorldChunkGenerator extends ChunkGenerator {
                     // railways run between the highways' pairs of cities: none without highways, and none in a world
                     // made before 7.4 unless its settings ask (its cities and highways are partly built)
                     var rails = citiesConfig().railways();
+                    var transit = citiesConfig().transit();
+                    boolean bypassMade = madeWith() >= MADE_WITH_BYPASS || Boolean.getBoolean("cityworld.bypass");
                     railways = highways != null && rails.enabledFor(madeWith() >= MADE_WITH_SMOOTH_HIGHWAYS)
                             && !Boolean.getBoolean("cityworld.railways.off") ? new Railways(citySites, highways, rails,
                                     madeWith() >= MADE_WITH_SERVICES_2 || Boolean.getBoolean("cityworld.services2"),
-                                    madeWith() >= MADE_WITH_HUB || Boolean.getBoolean("cityworld.hub")) : null;
+                                    madeWith() >= MADE_WITH_HUB || Boolean.getBoolean("cityworld.hub"),
+                                    transit.bypassStations().orElse(bypassMade),
+                                    transit.looseIntercity().orElse(Boolean.parseBoolean(
+                                            System.getProperty("cityworld.looseIntercity", Boolean.toString(bypassMade))))) : null;
                     // a cable car up a big mountain beside a city: with the railways (a 7.4 world), or asked for
                     // (a world made before 7.4's metro has none: an explored city would get half a cable car)
                     cableCars = railways != null && (madeWith() >= MADE_WITH_METRO || Boolean.getBoolean("cityworld.cablecars.on"))
@@ -1809,8 +1821,16 @@ public class CityWorldChunkGenerator extends ChunkGenerator {
         if (hub.terminus() && end < 0 || hub.trunk(end) == 0)
             return -1;
         double trunkHalf = railways.bedHalf() + 0.5;
-        if (aa < hub.fanEnd())
-            return hub.halfWidth() + (trunkHalf - hub.halfWidth()) * (aa - pe) / hub.fan();
+        if (aa < hub.fanEnd()) {
+            double w = hub.halfWidth() + (trunkHalf - hub.halfWidth()) * (aa - pe) / hub.fan();
+            if (hub.pockets()) {
+                // round a turn-back pocket: the through tracks spread either side of it, then close in to the trunk's
+                double pocket = Railways.POCKET_SPREAD + Railways.PLATFORM_EDGE + 1;
+                double close = hub.closeIn();
+                w = Math.max(w, aa <= close ? pocket : pocket + (trunkHalf - pocket) * (aa - close) / (hub.fanEnd() - close));
+            }
+            return w;
+        }
         if (aa < hub.trunkEnd(end))
             return trunkHalf;
         return -1;
@@ -2442,6 +2462,9 @@ public class CityWorldChunkGenerator extends ChunkGenerator {
                 if (inThroat) {
                     // the fan: plain level bed, where a player lays the ladder of switches to the platforms
                     putBlock(chunk, cur.set(bx, deck, bz), bedFloor, false);
+                    // a turn-back pocket's buffer stop, just past its end (7.4 round 32)
+                    if (hub.pockets() && Math.abs(c) < 1.5 && Math.abs(Math.abs(a) - (hub.pocketEnd() + 1.5)) < 0.75)
+                        putBlock(chunk, cur.set(bx, deck + 1, bz), wall, false);
                     continue;
                 }
                 if (d < bedEdge) {
@@ -2471,7 +2494,16 @@ public class CityWorldChunkGenerator extends ChunkGenerator {
                     top0 = band;
                 else
                     top0 = Math.floorMod((int) Math.floor(a), 8) == 0 ? course : platform;
+                // a bypass station (7.4 round 32): the island beside the through tracks has no edge on their side,
+                // but a fence along it (trains pass there without stopping)
+                boolean throughFace = hub.isThrough(j) && d < bedEdge + 1;
+                if (throughFace)
+                    top0 = platform;
                 putBlock(chunk, cur.set(bx, ptop, bz), top0, false);
+                if (throughFace && !(a >= fb - 1 && a < fb + 4)) {
+                    putBlock(chunk, cur.set(bx, ptop + 1, bz), wall, false);
+                    continue;
+                }
                 if (!term && c < -hw + 1 && (Math.floor(a) == -10 || Math.floor(a) == 9)) {
                     // with MTR, a line map on the station building's wall, facing the near platform
                     net.minecraft.core.Direction intoWall = facingOf(-hub.nx(), -hub.nz());
@@ -2745,6 +2777,19 @@ public class CityWorldChunkGenerator extends ChunkGenerator {
                 } else {
                     toMinus = twin ? 2 * j + 2 : j + 1;
                     toPlus = 0;
+                }
+                // a bypass station's through tracks have no platform and no number; those past them count on without
+                int through = hub.throughPair();
+                if (through >= 0) {
+                    int per = twin ? 2 : 1;
+                    if (island && j == through - 1)
+                        toPlus = 0;
+                    if (island && j == through)
+                        toMinus = 0;
+                    if (j >= through) {
+                        toMinus = toMinus > 0 ? toMinus - per : 0;
+                        toPlus = toPlus > 0 ? toPlus - per : 0;
+                    }
                 }
                 // the post: the platform's middle cell (where the middle falls between two, the one away from the track,
                 // as drawStation's midLine); cell centres are whole numbers across

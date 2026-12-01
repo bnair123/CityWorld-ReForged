@@ -38,7 +38,11 @@ public final class MtrRails {
     /** km/h: open line, a bend (a 45° arc of only {@code curveRadius} blocks), platforms and the station throat. */
     /** Signal block colours of a station's two turn-back platforms (red and blue, as MTR's dyes draw them). */
     static final int TURN_BACK_RIGHT = 0xB02E26, TURN_BACK_LEFT = 0x3C44AA;
+    /** A bypass station's turn-back pocket and the rails in and out of it: one signal block (orange). */
+    static final int POCKET = 0xF9801D;
     static final int LINE_SPEED = 300, CURVE_SPEED = 80, STATION_SPEED = 80, DEPOT_SPEED = 40;
+    /** km/h: a bypass station's through tracks in its throats, where they spread round a pocket and close in again. */
+    static final int THROUGH_SPEED = 160;
     private static final String[] ANGLES = { "E", "SEE", "SE", "SSE", "S", "SSW", "SW", "SWW", "W", "NWW", "NW", "NNW",
             "N", "NNE", "NE", "NEE" };
 
@@ -457,6 +461,8 @@ public final class MtrRails {
     // --- a station ---------------------------------------------------------------------------------------------
 
     private static List<Rail> plan(Railways rw, Railways.Hub hub) {
+        if (hub.bypass() && rw.trackOffset() > 0)
+            return planBypass(rw, hub);
         List<Rail> rails = new ArrayList<>();
         int y = hub.level() + 1, d = hub.dir();
         double pe = hub.platformEnd(), off = rw.trackOffset();
@@ -517,6 +523,128 @@ public final class MtrRails {
                                 : Rail.oneWayBack(from, out, trunk, out, STATION_SPEED)).signalled(block));
                     }
                 }
+            }
+        return rails;
+    }
+
+    /** A node of a station at {@code (a, c)} in its frame, on its deck. */
+    private static Node at(Railways.Hub hub, double a, double c) {
+        return new Node(block(hub.x(a, c)), hub.level() + 1, block(hub.z(a, c)), hub.dir());
+    }
+
+    /**
+     * Straight rails along a station's axis from {@code from} to {@code to} (whole steps apart on it), split every
+     * {@link #SPLIT} blocks: {@code speed} the way the axis points, {@code back} against it.
+     */
+    private static void straight(List<Rail> rails, Node from, Node to, int speed, int back) {
+        int d = from.dir();
+        int steps = (int) Math.round(((to.x() - from.x()) * dx(d) + (to.z() - from.z()) * dz(d)) / unit(d));
+        if (steps == 0)
+            return;
+        if (steps < 0) {
+            // laid from the other end: the axis, and so which speed runs which way, stays the same
+            straight(rails, to, from, speed, back);
+            return;
+        }
+        int per = Math.max(1, (int) Math.floor(SPLIT / unit(d)));
+        int pieces = Math.max(1, (int) Math.ceil(steps / (double) per));
+        Node prev = from;
+        for (int k = 1; k <= pieces; k++) {
+            int m = (int) Math.round(steps * (double) k / pieces);
+            Node next = k == pieces ? to : new Node(from.x() + sx(d) * m, from.y(), from.z() + sz(d) * m, d);
+            rails.add(new Rail(prev, d, next, d, false, false, speed, back));
+            prev = next;
+        }
+    }
+
+    /**
+     * A bypass station (7.4 round 32): its middle pair of tracks runs straight through with no platform, so a train that
+     * does not stop takes it (MTR's path is the shortest) and passes one standing at a platform; the platforms are on
+     * loops either side, each joining its own direction's track. Where trains may end or turn back ({@code pockets}),
+     * past each end of the platforms the platform tracks join the through track first, the through tracks spread to
+     * {@link Railways#POCKET_SPREAD} each side, and a pocket lies between them a platform long: a turn-back rail, in
+     * one signal block with its ways in and out. A train ending here leaves its platform forward, crosses only its own
+     * direction's through track into the pocket, reverses there and crosses only the other one out to a platform on
+     * the other side. Without pockets the innermost platform each side reverses in place and leaves over a rail onto
+     * the other track, crossing the through tracks in the throat (rare: no service is planned to end there).
+     */
+    private static List<Rail> planBypass(Railways rw, Railways.Hub hub) {
+        List<Rail> rails = new ArrayList<>();
+        int d = hub.dir(), side = hub.side();
+        double pe = hub.platformEnd(), off = rw.trackOffset(), fe = hub.fanEnd();
+        boolean pockets = hub.pockets();
+        // the platform tracks: every pair's but the middle one's
+        List<Double> platforms = new ArrayList<>();
+        for (int j = 0; j < hub.pairs(); j++)
+            if (!hub.isThrough(j))
+                for (int s : tracks(rw))
+                    platforms.add(hub.pairCentre(j) + s * off);
+        double innerRight = Double.MAX_VALUE, innerLeft = -Double.MAX_VALUE;
+        for (double c : platforms)
+            if (c > 0)
+                innerRight = Math.min(innerRight, c);
+            else
+                innerLeft = Math.max(innerLeft, c);
+        double spread = Railways.POCKET_SPREAD;
+        for (double c : platforms) {
+            Node minus = at(hub, -pe, c);
+            int steps = (int) Math.round(2 * pe / unit(d));
+            Node plus = new Node(minus.x() + sx(d) * steps, minus.y(), minus.z() + sz(d) * steps, d);
+            boolean inner = !pockets && (c == innerRight || c == innerLeft);
+            int block = inner ? (c > 0 ? TURN_BACK_RIGHT : TURN_BACK_LEFT) : 0;
+            rails.add(new Rail(minus, d, plus, d, true, STATION_SPEED).signalled(block));
+            int sideOf = c > 0 ? 1 : -1;
+            for (int end : new int[] { 1, -1 }) {
+                Node from = end > 0 ? plus : minus;
+                int out = end > 0 ? d : (d + 4) % 8;
+                for (int way : new int[] { 1, -1 }) {
+                    // way 1: outbound (platform to trunk), -1: inbound; right-hand running, as a plain station
+                    double tc = way * end * side * off;
+                    boolean ownSide = tc * sideOf > 0;
+                    if (!ownSide && !(inner && way > 0))
+                        continue;
+                    // with pockets a platform's track joins its own through track before the pocket; else at the trunk
+                    Node to = pockets && ownSide ? at(hub, end * hub.mergeEnd(), sideOf * spread) : at(hub, end * fe, tc);
+                    if (same(from, to))
+                        continue;
+                    rails.add((way > 0 ? Rail.oneWay(from, out, to, out, STATION_SPEED)
+                            : Rail.oneWayBack(from, out, to, out, STATION_SPEED)).signalled(block));
+                }
+            }
+        }
+        // the through tracks: g = 1 runs the way the axis points (on the side's track), -1 against it
+        for (int g : new int[] { 1, -1 }) {
+            double c = g * side * off;
+            int fwd = g > 0 ? LINE_SPEED : 0, bwd = g > 0 ? 0 : LINE_SPEED;
+            if (!pockets) {
+                straight(rails, at(hub, -fe, c), at(hub, fe, c), fwd, bwd);
+                continue;
+            }
+            double cs = Math.signum(c) * spread;
+            straight(rails, at(hub, -pe, c), at(hub, pe, c), fwd, bwd);
+            for (int end : new int[] { 1, -1 }) {
+                int out = end > 0 ? d : (d + 4) % 8;
+                // laid outward from the station's middle at this end: a train on it runs outward where it leaves by
+                // this end (g == end), else inward
+                int ow = g == end ? THROUGH_SPEED : 0, iw = g == end ? 0 : THROUGH_SPEED;
+                Node body = at(hub, end * pe, c), merge = at(hub, end * hub.mergeEnd(), cs);
+                Node close = at(hub, end * hub.closeIn(), cs), trunk = at(hub, end * fe, c);
+                rails.add(new Rail(body, out, merge, out, false, false, ow, iw));
+                // straight() lays along the axis: the axis's way is outward at the + end only
+                straight(rails, merge, close, end > 0 ? ow : iw, end > 0 ? iw : ow);
+                rails.add(new Rail(close, out, trunk, out, false, false, ow, iw));
+            }
+        }
+        if (pockets)
+            for (int end : new int[] { 1, -1 }) {
+                int out = end > 0 ? d : (d + 4) % 8;
+                // a train running toward this end is on the side's track times end; it comes back on the other
+                double arrive = end * side * spread, depart = -arrive;
+                Node in = at(hub, end * hub.mergeEnd(), arrive), back = at(hub, end * hub.mergeEnd(), depart);
+                Node p0 = at(hub, end * hub.pocketStart(), 0), p1 = at(hub, end * hub.pocketEnd(), 0);
+                rails.add(Rail.oneWay(in, out, p0, out, STATION_SPEED).signalled(POCKET));
+                rails.add(new Rail(p0, out, p1, out, false, false, DEPOT_SPEED, DEPOT_SPEED, true).signalled(POCKET));
+                rails.add(Rail.oneWayBack(back, out, p0, out, STATION_SPEED).signalled(POCKET));
             }
         return rails;
     }

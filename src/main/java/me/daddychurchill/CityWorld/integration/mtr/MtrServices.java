@@ -167,6 +167,14 @@ public final class MtrServices {
         return r >= BIG_RADIUS || r >= JUNCTION_RADIUS && rw.partnersOf(hub.site()).size() >= JUNCTION_LINES;
     }
 
+    /**
+     * With the looser Intercity rule (7.4 round 32): a junction of three lines or more in a city of
+     * {@link #JUNCTION_RADIUS} blocks or more, where the Intercity calls too (a place to change trains).
+     */
+    static boolean junction(Railways rw, Railways.Hub hub) {
+        return hub.site().radius() >= JUNCTION_RADIUS && rw.partnersOf(hub.site()).size() >= 3;
+    }
+
     private static CitySites.Site partner(Railways rw, CitySites.Site at, long key) {
         for (CitySites.Site p : rw.partnersOf(at))
             if (Railways.key(p) == key)
@@ -289,17 +297,34 @@ public final class MtrServices {
             }
         List<Call> calls = new ArrayList<>();
         int stops = 0;
+        List<Integer> junctions = new ArrayList<>();
         for (int i = from; i <= to; i++) {
             Railways.Hub hub = rw.hubOf(sites.get(i));
             if (hub == null)
                 return null;
             int in = i == from ? 0 : endTo(hub, sites.get(i - 1)), out = i == to ? 0 : endTo(hub, sites.get(i + 1));
             boolean stop = kind == Kind.LOCAL || i == from || i == to || (in != 0 && in == out) || big(rw, hub);
+            if (!stop && kind == Kind.INTERCITY && rw.looseIntercity() && junction(rw, hub)) {
+                stop = true;
+                junctions.add(calls.size());
+            }
             calls.add(new Call(hub, in, out, stop));
             if (stop)
                 stops++;
         }
-        if (kind == Kind.INTERCITY && (stops < 3 || stops == calls.size()))
+        // calling at its junctions would leave nothing to pass (a short line through one): passes them instead
+        if (stops == calls.size() && !junctions.isEmpty()) {
+            for (int j : junctions) {
+                Call c = calls.get(j);
+                calls.set(j, new Call(c.hub(), c.in(), c.out(), false));
+            }
+            stops -= junctions.size();
+        }
+        // an Intercity calls at three stations or more and passes one; looser (7.4 round 32): at its two ends, passing
+        // one or more (a fast train even where nothing big lies between them; on a bypass station's through tracks it
+        // passes the Local standing there)
+        if (kind == Kind.INTERCITY && (rw.looseIntercity() ? stops < 2 || stops == calls.size()
+                : stops < 3 || stops == calls.size()))
             return null;
         long id = 0x5357_4943L ^ (kind.ordinal() + 1) * 0x9E3779B97F4A7C15L;
         for (Call c : calls)

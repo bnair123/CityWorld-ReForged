@@ -33,7 +33,7 @@ final class MtrPaths {
 
     private static boolean failed;
     private static Field main, simulators, dimension, positionsToRail, x, y, z;
-    private static Method startAngle, speedFrom;
+    private static Method startAngle, speedFrom, canTurnBack;
     private static Constructor<?> position;
 
     private static synchronized boolean init() {
@@ -64,6 +64,7 @@ final class MtrPaths {
             z.setAccessible(true);
             startAngle = rail.getMethod("getStartAngle", pos);
             speedFrom = rail.getMethod("getSpeedLimitMetersPerMillisecond", pos);
+            canTurnBack = rail.getMethod("canTurnBack");
             position = pos.getConstructor(long.class, long.class, long.class);
             return true;
         } catch (Throwable t) {
@@ -148,7 +149,9 @@ final class MtrPaths {
                     continue;
                 for (Map.Entry<?, ?> e : out.entrySet()) {
                     Object far = e.getKey(), r = e.getValue();
+                    // on, or reversing onto, a turn-back rail (a bypass station's pocket): as MTR's siding path finder
                     if (((Enum<?>) startAngle.invoke(r, s.node())).ordinal() != s.heading()
+                            && !(boolean) canTurnBack.invoke(r)
                             || (double) speedFrom.invoke(r, s.node()) <= 0)
                         continue;
                     long fx = x.getLong(far), fz = z.getLong(far);

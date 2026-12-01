@@ -153,7 +153,7 @@ public final class Railways {
      */
     public record Hub(CitySites.Site site, int dir, int side, double cx, double cz, int level, boolean terminus, int pairs,
             int length, int fan, int trunkPlus, int trunkMinus, Map<Long, Attach> attach, double entryX, double entryZ,
-            Street street, Highways.Link road, int minX, int minZ, int maxX, int maxZ) {
+            Street street, Highways.Link road, int minX, int minZ, int maxX, int maxZ, boolean bypass, boolean pockets) {
         public double ux() {
             return DIRS[dir][0];
         }
@@ -248,7 +248,55 @@ public final class Railways {
         public boolean touches(int x0, int z0, int x1, int z1) {
             return x1 >= minX && x0 <= maxX && z1 >= minZ && z0 <= maxZ;
         }
+
+        /** The pair of tracks through the middle with no platform ({@link #bypass}); -1 for none. */
+        public int throughPair() {
+            return bypass ? (pairs - 1) / 2 : -1;
+        }
+
+        /** Whether pair {@code j} is the through pair. */
+        public boolean isThrough(int j) {
+            return bypass && j == (pairs - 1) / 2;
+        }
+
+        /**
+         * With {@link #pockets}: from the platforms' end to where their tracks have joined the through tracks, spread
+         * to {@link #POCKET_SPREAD} each side of the centre line round the pocket.
+         */
+        public double mergeEnd() {
+            return platformEnd() + mergeLength(pairs);
+        }
+
+        /** The pocket's two ends, along the tracks from the station's middle (unsigned): where it leaves the through tracks' join, and its buffer. */
+        public double pocketStart() {
+            return mergeEnd() + POCKET_LEAD;
+        }
+
+        public double pocketEnd() {
+            return pocketStart() + length;
+        }
+
+        /** Where the through tracks start closing in again from the pocket's spread to the trunk's. */
+        public double closeIn() {
+            return fanEnd() - POCKET_CLOSE;
+        }
     }
+
+    /**
+     * A bypass station's platform tracks join the through tracks over this length from the platforms' end: long enough
+     * for the outermost to swing in gently (three blocks along for one across), in whole 16s.
+     */
+    static int mergeLength(int pairs) {
+        double outer = (pairs - 1) / 2.0 * PAIR_SPACING + TRACK_SPACING / 2.0;
+        return (int) Math.ceil(Math.max(32, 3 * (outer - POCKET_SPREAD)) / 16.0) * 16;
+    }
+
+    /** Round a turn-back pocket the through tracks run this far either side of the centre line (the trunk's are 2). */
+    public static final int POCKET_SPREAD = 4;
+    /** From the through tracks' join to the pocket's start (its switch), and from the trunk's start back to where the through tracks close in. */
+    public static final int POCKET_LEAD = 16, POCKET_CLOSE = 24;
+    /** A city at least this big, or with this many lines, gets turn-back pockets at its bypass station. */
+    static final int POCKET_RADIUS = 400, POCKET_LINES = 3;
 
     /** A city's key, as {@link Hub#attach} holds it. */
     public static long key(CitySites.Site site) {
@@ -271,7 +319,7 @@ public final class Railways {
     }
     private final ConcurrentHashMap<Long, java.util.Optional<Hub>> hubs = new ConcurrentHashMap<>();
 
-    private final boolean services2, hub;
+    private final boolean services2, hub, bypass, looseIntercity;
 
     public Railways(CitySites sites, Highways highways, CityWorldSettingsData.Railways settings) {
         this(sites, highways, settings, false, false);
@@ -283,12 +331,36 @@ public final class Railways {
 
     public Railways(CitySites sites, Highways highways, CityWorldSettingsData.Railways settings, boolean services2,
             boolean hub) {
+        this(sites, highways, settings, services2, hub, false, false);
+    }
+
+    public Railways(CitySites sites, Highways highways, CityWorldSettingsData.Railways settings, boolean services2,
+            boolean hub, boolean bypass, boolean looseIntercity) {
         this.sites = sites;
         this.highways = highways;
         this.settings = settings;
         this.seaLevel = sites.seaLevel();
         this.services2 = services2;
         this.hub = hub;
+        this.bypass = bypass;
+        this.looseIntercity = looseIntercity;
+    }
+
+    /**
+     * Whether a through station gets two tracks through its middle with no platform, and turn-back pockets past its
+     * platforms where trains may end (7.4 round 32, {@code transit.bypassStations}; a world stamped 78 on). It moves
+     * stations, so an older world keeps its own.
+     */
+    public boolean bypassStations() {
+        return bypass && trackOffset() > 0;
+    }
+
+    /**
+     * Whether the Intercity runs on stretches where it calls only at its ends (passing a station or more) and calls
+     * at junctions of three lines in cities of 400 blocks or more (7.4 round 32, {@code transit.looseIntercity}).
+     */
+    public boolean looseIntercity() {
+        return looseIntercity;
     }
 
     /**
@@ -738,7 +810,20 @@ public final class Railways {
         // the central station: two pairs more (its ICE expresses run through it), up to HUB_PAIRS
         boolean centre = hubStation() && isCentral(site);
         int pairs = Math.max(1, Math.min(centre ? HUB_PAIRS : MAX_PAIRS, n + (centre ? 2 : 0)));
+        // a bypass station (7.4 round 32): a pair more through the middle with no platform, at least as many platforms
+        // each side as before (an odd count of pairs, the middle one the through tracks); turn-back pockets past both
+        // ends where trains may end or turn back: a big city, or three lines or more
+        boolean bypass = bypassStations() && !terminus && count[0] > 0 && count[1] > 0;
+        boolean pockets = bypass && (site.radius() >= POCKET_RADIUS || n >= POCKET_LINES);
+        if (bypass)
+            pairs = 2 * ((pairs + 1) / 2) + 1;
         int fan = (int) Math.ceil(Math.max(FAN_MIN, PAIR_SPACING * (pairs - 1) + 16) / 16.0) * 16;
+        if (pockets) {
+            // the platforms' join, the pocket's switch, the pocket a platform long, a little straight past its buffer,
+            // and the through tracks closing in to the trunk's
+            int want = mergeLength(pairs) + POCKET_LEAD + Math.max(2, settings.stationLength() & ~1) + 8 + POCKET_CLOSE;
+            fan = (int) Math.ceil(Math.max(fan, want) / 16.0) * 16;
+        }
         int trunkPlus = count[0] == 0 ? 0 : JUNCTION_LEAD + (count[0] - 1) * JUNCTION_SPACING + TRUNK_TAIL;
         int trunkMinus = count[1] == 0 ? 0 : JUNCTION_LEAD + (count[1] - 1) * JUNCTION_SPACING + TRUNK_TAIL;
         // even, so both ends of the platforms (and every junction) fall on block centres
@@ -817,7 +902,7 @@ public final class Railways {
         }
         return new Hub(site, dir, side, cx, cz, site.level(), terminus, pairs, length, fan, trunkPlus, trunkMinus,
                 java.util.Map.copyOf(attach), ex, ez, street, road, (int) Math.floor(minX) - reach,
-                (int) Math.floor(minZ) - reach, (int) Math.ceil(maxX) + reach, (int) Math.ceil(maxZ) + reach);
+                (int) Math.floor(minZ) - reach, (int) Math.ceil(maxX) + reach, (int) Math.ceil(maxZ) + reach, bypass, pockets);
     }
 
     /**

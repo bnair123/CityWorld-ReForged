@@ -1653,6 +1653,24 @@ public final class ChunkProbe {
                     out.append("SIZE ").append(h.site().centreX()).append(' ').append(h.site().centreZ()).append(' ')
                             .append(h.site().radius()).append(' ').append(rw.partnersOf(h.site()).size()).append("\n");
                 java.nio.file.Files.writeString(java.nio.file.Path.of("railways.txt"), out);
+                // a bypass station's shape and its MTR rails (7.4 round 32), for checking the layout by eye
+                StringBuilder st = new StringBuilder();
+                for (var h : hubs) {
+                    st.append("STATION ").append(h.site().centreX()).append(' ').append(h.site().centreZ()).append(' ')
+                            .append(h.cx()).append(' ').append(h.cz()).append(' ').append(h.dir()).append(' ').append(h.side())
+                            .append(' ').append(h.terminus()).append(' ').append(h.pairs()).append(' ').append(h.bypass())
+                            .append(' ').append(h.pockets()).append(' ').append(h.length()).append(' ').append(h.fan())
+                            .append(' ').append(h.trunkPlus()).append(' ').append(h.trunkMinus()).append(' ')
+                            .append(h.site().radius()).append(' ').append(rw.partnersOf(h.site()).size()).append("\n");
+                    if (!h.bypass())
+                        continue;
+                    for (var r0 : me.daddychurchill.CityWorld.integration.mtr.MtrRails.of(rw, h))
+                        st.append("SRAIL ").append(r0.a().x()).append(' ').append(r0.a().z()).append(' ').append(r0.dirA())
+                                .append(' ').append(r0.b().x()).append(' ').append(r0.b().z()).append(' ').append(r0.dirB())
+                                .append(' ').append(r0.platform()).append(' ').append(r0.turnBack()).append(' ')
+                                .append(r0.speed()).append(' ').append(r0.back()).append(' ').append(r0.signal()).append("\n");
+                }
+                java.nio.file.Files.writeString(java.nio.file.Path.of("railways-stations.txt"), st);
                 CityWorldMod.LOGGER.warn("SURVEY railways: {} lines, {} stations within {} in {} ms", lines.size(), hubs.size(), r,
                         (System.nanoTime() - t0) / 1_000_000);
                 return;
