@@ -1129,6 +1129,33 @@ old worlds do not matter).
   50, 71 trains on routes in the next four minutes; one 18 s stall at the ask (as before the fix: CityWorld's sending),
   none after. Self-test PASS (232); exact exit/halt check 0 (control 2).
 
+**Navigator: road or train (2026-12-01, Navigator `e3a6262`, built `cityworld_nav-0.2.0-dev-round15`, not yet in Arcadia).**
+bnair: "when I search the route it offers the MTR route and also the road route and according to the faster one gives
+the suggestion but I can switch between the 2".
+- *What:* every `/nav to …` plans both ways and lists them with their times (road: driving at the speed limits, as
+  before; train: walk + wait + rides + changes + walk). The faster is followed; the other is a `[Switch to …]` click,
+  the **Y** key (Controls → CityWorld Navigator; it runs `/nav mode`) or `/nav mode [road|train]`. A trip by train is
+  guided leg by leg: the walk to the station as a route, each train on the action bar (number, platform, where to get
+  off) until the player is within 48 blocks of that platform, then the next walk.
+- *MTR's planner:* MTR 4.1.0-beta.2's web server (`server.webserverPort` in `config/mtr.json`, 8888) answers
+  `POST /mtr/api/map/directions?dimension=N` (`startPositionX/Y/Z`, `endPositionX/Y/Z`, `startTime`) with connections
+  (route id, stations, platforms, start/end times, walking distance; a walk has no route id), from its connection scan
+  over the departures its depots run. Read from the bytecode and tried on BypassCity: `startTime` is honoured and is
+  wall-clock milliseconds; walks are at most 500 blocks at 4 blocks/s; `stations-and-routes` gives each route's
+  platforms (x, y, z) and its dimension list. Beyond 500 blocks the Navigator walks the streets to the nearest station
+  and asks from its platform, leaving when the player gets there.
+- *Seen:* MTR sometimes answers an empty trip it plans a moment later (L21 Meadley–Oakbridge: empty, then 6
+  connections), so an empty answer is asked once more after 1.5 s. Services with no running trains (IC25, IC15, IC60,
+  L54 at the time) give no trip; the Navigator then shows CityWorld's estimate (half a headway's wait, 35 m/s over the
+  straight line between stations as MTR's own durations average, 10 s a stop) but never suggests it first. Without
+  MTR, that estimate is the train time.
+- *Checked:* `scripts/mtr-check.sh` (Navigator) against the running game, read only: Ravenridge's Red Line, 5 stops
+  (walk 14 s, wait 4–14 s, ride 86 s, walk 12 s); L21 Meadley–Oakbridge, 4 stops (ride 381 s); the same from 600
+  blocks out (a 195 s walk first); IC25 (no trip); the same station at both ends; MTR not answering. PASS. Jar
+  exit/halt check 0 (control 1).
+- *Not yet:* in game, and a dev server (`PROBE=trip` plans both ways headlessly), because the game held 29 of 31 GB.
+  The street routes of the walks, the guidance, the chat lines and the key are compiled, not seen.
+
 **Known, left for later** (each is a planning change or rare):
 - A railway candidate can reach past the `touching` pad box, which would leave gaps in its trackbed.
 - A planning failure in `line()`/`planned()` is re-planned by every chunk.
