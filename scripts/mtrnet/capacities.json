@@ -1,0 +1,14 @@
+{
+  "_about": "Capacity of each element kind, a minute. value null = not measured yet (the model then reports load only). Replace estimates with measurements from the layer-1 element tests (docs/NETWORK-MEASUREMENT.md on master).",
+  "pocket": {
+    "40": {"value": 2.7, "unit": "turns/min", "status": "estimate",
+           "source": "BypassCity 2026-12-01: pockets at about 2.7 turns/min (running headways) kept services 8-23 s late; Foxhurst/Mill Town/Shorewick at 3.4-4.3 did not. Test T1 replaces it."},
+    "80": {"value": 3.1, "unit": "turns/min", "status": "estimate",
+           "source": "40 km/h value scaled by the measured turn-back hop time, 31.7 s at 40 km/h against 27.4 s at 80 km/h (16 hops, game against dev server, 2026-12-01). Test T1 replaces it."}
+  },
+  "section": {"value": null, "unit": "trains/min one way", "status": "unmeasured", "lower_bound": 3.3,
+              "source": "3.3 trains/min each way ran without holds on Ravenridge-Stoneport (2026-12-01). Test T2."},
+  "platform": {"value": null, "unit": "calls/min", "status": "unmeasured", "source": "Test T3."},
+  "merge": {"value": null, "unit": "trains/min through the merge", "status": "unmeasured", "source": "Test T4."},
+  "depot": {"value": null, "unit": "depot runs/min (out and back)", "status": "unmeasured", "source": "Test T5."}
+}

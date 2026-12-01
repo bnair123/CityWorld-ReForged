@@ -43,13 +43,13 @@ final class MtrDump {
     static volatile LongPredicate ours = id -> true;
 
     private static boolean failed;
-    private static Field main, simulators, dimension, sidings, depots, platformIdMap, vehicleIdMap, extra, speed,
+    static Field main, simulators, dimension, sidings, depots, platformIdMap, vehicleIdMap, extra, speed,
             railProgress, deviation, lastMovement, immutablePath;
-    private static Method depotName, routeNumber, routeName, stationName, nextStationName, thisPlatform, onRoute,
+    static Method depotName, routeNumber, routeName, stationName, nextStationName, thisPlatform, onRoute,
             head, startDistance, endDistance, dwellTime, platformName, platformStation, depotNameOf, depotStatus,
             depotRouteIds, depotId, vecX, vecY, vecZ, headPosition;
 
-    private static synchronized boolean init() {
+    static synchronized boolean init() {
         if (failed)
             return false;
         if (main != null)
@@ -113,7 +113,7 @@ final class MtrDump {
         }
     }
 
-    private static Field open(Field f) {
+    static Field open(Field f) {
         f.setAccessible(true);
         return f;
     }

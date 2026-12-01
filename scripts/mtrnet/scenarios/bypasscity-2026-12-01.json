@@ -1,0 +1,29 @@
+{
+  "_about": "The service changes evaluated in the BypassCity corridor review (2026-12-01). Ops: drop, cut (service, keep = the end kept, at = the new end), add (number, kind, calls; hop times from the rails), timed (stations, wait).",
+  "world": "BypassCity",
+  "scenarios": [
+    {"name": "A: guard drops the six reversing ICs",
+     "ops": [{"op": "drop", "services": ["IC15", "IC26", "IC32", "IC50", "IC60", "IC81"]}]},
+    {"name": "1a: IC32 becomes a non-stop IC through Westley",
+     "ops": [{"op": "drop", "services": ["IC32"]}, {"op": "add", "number": "IC32w", "kind": "IC", "calls": ["Downtown", "Springmouth"]}]},
+    {"name": "1b: the same IC calling at Westley",
+     "ops": [{"op": "drop", "services": ["IC32"]}, {"op": "add", "number": "IC32w", "kind": "IC", "calls": ["Downtown", "Westley", "Springmouth"]}]},
+    {"name": "R3: L25 ends at Shorewick",
+     "ops": [{"op": "cut", "service": "L25", "keep": "Downtown", "at": "Shorewick"}]},
+    {"name": "1a + R3",
+     "ops": [{"op": "drop", "services": ["IC32"]}, {"op": "add", "number": "IC32w", "kind": "IC", "calls": ["Downtown", "Springmouth"]},
+             {"op": "cut", "service": "L25", "keep": "Downtown", "at": "Shorewick"}]},
+    {"name": "2b: ICE64 ends at Stoneport",
+     "ops": [{"op": "cut", "service": "ICE64", "keep": "Foxhurst", "at": "Stoneport"}]},
+    {"name": "R1: ICE36 and ICE64 end at Stoneport",
+     "ops": [{"op": "cut", "service": "ICE64", "keep": "Foxhurst", "at": "Stoneport"},
+             {"op": "cut", "service": "ICE36", "keep": "Hazelhurst", "at": "Stoneport"}]},
+    {"name": "Package: 1a + R3 + R1",
+     "ops": [{"op": "drop", "services": ["IC32"]}, {"op": "add", "number": "IC32w", "kind": "IC", "calls": ["Downtown", "Springmouth"]},
+             {"op": "cut", "service": "L25", "keep": "Downtown", "at": "Shorewick"},
+             {"op": "cut", "service": "ICE64", "keep": "Foxhurst", "at": "Stoneport"},
+             {"op": "cut", "service": "ICE36", "keep": "Hazelhurst", "at": "Stoneport"}]},
+    {"name": "Timed changes at Ravenridge",
+     "ops": [{"op": "timed", "stations": ["Ravenridge"], "wait": 15}]}
+  ]
+}

@@ -541,6 +541,7 @@ public final class MtrStations {
         if (!enabled())
             return;
         net.neoforged.neoforge.common.NeoForge.EVENT_BUS.addListener(MtrStations::onTick);
+        MtrTelemetry.register();
         net.neoforged.neoforge.common.NeoForge.EVENT_BUS.addListener(MtrStations::onStopped);
     }
 
