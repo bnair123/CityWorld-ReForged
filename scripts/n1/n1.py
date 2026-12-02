@@ -288,6 +288,15 @@ def shutdown(server):
         server.wait()
 
 
+def reset_headway(server, reader, log_until, override, headway, timeout, console):
+    reader.seek(0, os.SEEK_END)
+    send(server, f"cityworld trains headway {headway} reset")
+    result = log_until(re.compile(rf"CityWorld: headway reset complete at {headway} s; (\d+) depot\(s\) cleared"
+                                  r"|CityWorld: setting the headway failed|Could not set the headway"), timeout)
+    if not result.group(1) or int(result.group(1)) == 0 or override.read_text().strip() != str(headway):
+        raise RuntimeError(f"Headway command did not complete a full reset at {headway} s. See {console}")
+
+
 def sweep(run, args, steps):
     world = run / "BypassCity"
     logs = run / "logs"
@@ -305,14 +314,14 @@ def sweep(run, args, steps):
     print(f"  PID: {pid_file}\n  Wait for Done, MTR routes, and telemetry")
     print(f"  Collector: {subprocess.list2cmdline(collect)}")
     for headway, rate in steps:
-        print(f"  cityworld trains headway {headway} -> Local frequency {rate}, hold {args.minutes:g} min")
+        print(f"  cityworld trains headway {headway} reset -> Local frequency {rate}, hold {args.minutes:g} min")
     print(f"  Steps: {run / 'n1-steps.jsonl'}\n  Shutdown: send stop to owned console")
     if args.dry_run:
         return
 
     manifest = json.loads((run / ".n1-clone.json").read_text(encoding="utf-8"))
     settings = manifest.get("settings", {})
-    right_sized = bool(settings.get(CAPACITY + "fleetLimit") or settings.get(CAPACITY + "pocketTurnsPerMinute"))
+    right_sized = any(settings.get(CAPACITY + key) for key in ("fleetLimit", "pocketTurnsPerMinute", "metroHeadway"))
     safe_world = world.resolve() == world and (world / "level.dat").resolve() == world / "level.dat"
     if (not safe_world or not (world / "mtr/minecraft/overworld/depots").is_dir()
             or digest(world / "level.dat") != manifest["level_dat_sha256"]):
@@ -375,13 +384,7 @@ def sweep(run, args, steps):
             with (run / "n1-steps.jsonl").open("x", encoding="utf-8") as step_log:
                 for headway, rate in steps:
                     check()
-                    reader.seek(0, os.SEEK_END)
-                    send(server, f"cityworld trains headway {headway}")
-                    result = log_until(re.compile(rf"CityWorld: headway {headway} s; the trains of (\d+) depot"
-                                                  r"|CityWorld: (?:setting the headway failed|could not set depots to the headway)"
-                                                  r"|Could not set the headway"), args.command_timeout)
-                    if not result.group(1) or int(result.group(1)) == 0 or override.read_text().strip() != str(headway):
-                        raise RuntimeError(f"Headway command did not reset any depots at {headway} s. See {console}")
+                    reset_headway(server, reader, log_until, override, headway, args.command_timeout, console)
                     start = time.time_ns() // 1_000_000
                     print(f"Holding {headway} s (frequency {rate}) for {args.minutes:g} min")
                     deadline = time.monotonic() + args.minutes * 60

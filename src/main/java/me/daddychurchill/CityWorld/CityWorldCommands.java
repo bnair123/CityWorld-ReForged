@@ -149,7 +149,8 @@ public final class CityWorldCommands {
                                 .executes(ctx -> say(ctx, "Headway: " + (me.daddychurchill.CityWorld.integration.mtr.MtrStations.headwayOverride() == 0
                                         ? "the world's own" : me.daddychurchill.CityWorld.integration.mtr.MtrStations.headwayOverride() + " s")))
                                 .then(Commands.argument("seconds", IntegerArgumentType.integer(0, 600))
-                                        .executes(CityWorldCommands::setHeadway)))
+                                        .executes(ctx -> setHeadway(ctx, false))
+                                        .then(Commands.literal("reset").executes(ctx -> setHeadway(ctx, true)))))
                         // headways tried in turn from a clean start, the densest that runs clean kept
                         .then(Commands.literal("sweep")
                                 .executes(ctx -> say(ctx, me.daddychurchill.CityWorld.integration.mtr.MtrStations.sweepStatus()))
@@ -1099,13 +1100,13 @@ public final class CityWorldCommands {
         }
     }
 
-    private static int setHeadway(CommandContext<CommandSourceStack> ctx) {
+    private static int setHeadway(CommandContext<CommandSourceStack> ctx, boolean reset) {
         int seconds = IntegerArgumentType.getInteger(ctx, "seconds");
         try {
             me.daddychurchill.CityWorld.integration.mtr.MtrStations.setHeadway(ctx.getSource().getServer(),
-                    ctx.getSource().getLevel(), seconds);
-            return say(ctx, (seconds == 0 ? "Headway back to the world's own" : "Headway " + seconds + " s")
-                    + "; every CityWorld depot's trains start again from the yards");
+                    ctx.getSource().getLevel(), seconds, reset);
+            return say(ctx, (seconds == 0 ? "World's headway" : "Headway " + seconds + " s")
+                    + (reset ? " full reset queued" : " queued"));
         } catch (Exception e) {
             ctx.getSource().sendFailure(Component.literal("Could not set the headway: " + e.getMessage()));
             return 0;

@@ -12,6 +12,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
+import java.util.function.Consumer;
 
 import me.daddychurchill.CityWorld.CityWorldMod;
 import net.minecraft.server.level.ServerLevel;
@@ -57,7 +58,12 @@ final class MtrCapacity {
         }
     }
 
-    record Duty(double seconds, long trains, Map<Turn, Integer> turns) {}
+    // Zero trains denotes MTR's unlimited mode. A negative number denotes no schedulable siding.
+    record Duty(double seconds, long trains, Map<Turn, Integer> turns) {
+        Duty {
+            turns = Map.copyOf(turns);
+        }
+    }
 
     static final class Service {
         final long id;
@@ -69,6 +75,7 @@ final class MtrCapacity {
         int applied;
         String metro = "";
         String fleet = "";
+        String fleetShortfall = "";
 
         Service(long id, String name, boolean fast, int requested, int applied, Duty duty) {
             this.id = id;
@@ -80,9 +87,14 @@ final class MtrCapacity {
         }
 
         void limitFleet() {
-            if (duty.seconds() <= 0 || duty.trains() <= 0)
+            if (duty.trains() == 0 || duty.seconds() <= 0 && duty.trains() > 0)
                 return;
             int ceiling = fleetFrequency(duty.seconds(), duty.trains());
+            if (duty.trains() < 0)
+                fleetShortfall = "no scheduled siding at f=1";
+            else if (duty.seconds() > CYCLE_SECONDS * (double) duty.trains())
+                fleetShortfall = String.format(java.util.Locale.ROOT,
+                        "fleet still needs more than %d trains at f=1 (%.1f s duty)", duty.trains(), duty.seconds());
             if (applied > ceiling) {
                 applied = ceiling;
                 fleet = String.format(java.util.Locale.ROOT, "fleet %.1f s duty / %d trains (f <= %d)", duty.seconds(),
@@ -92,7 +104,7 @@ final class MtrCapacity {
     }
 
     static int fleetFrequency(double seconds, long trains) {
-        return Math.max(1, (int) Math.floor(CYCLE_SECONDS * (double) trains / seconds));
+        return trains < 0 ? 1 : Math.max(1, (int) Math.floor(CYCLE_SECONDS * (double) trains / seconds));
     }
 
     record PocketLoads(Map<Turn, Integer> requested, Map<Turn, Integer> applied) {}
@@ -139,69 +151,117 @@ final class MtrCapacity {
         return turns;
     }
 
+    record Generation(long millis, String status, boolean running) {}
+
+    record YardLeg(long platform, Map<Turn, Integer> turns) {}
+
     record SidingDuty(long milliseconds, long trains, Map<Turn, Integer> turns) {}
 
-    /**
-     * Read planner data from the same live simulator as MtrDump. The client listing does not expose the journey
-     * time (the value Siding.addDeparture uses to book a vehicle) or the siding's stitched main path.
-     * Called inside the listing callback, like the other MTR reads.
-     */
-    static final class Read {
-        private static boolean failed;
-        private static Field area, routeIds, routeMap, durations;
-        private static Field outbound, main, inbound;
-        private static Method journeyTime, sidingMaxVehicles, opposite, first, second, x, y, z;
-        private static Method id;
+    @FunctionalInterface
+    interface SimulatorAction {
+        void run(Object simulator) throws ReflectiveOperationException;
+    }
 
-        final Map<Long, List<SidingDuty>> depots = new HashMap<>();
-        final Map<Long, List<?>> published = new HashMap<>();
-
-        static Read of(ServerLevel level, boolean readTurns) {
-            Read result = new Read();
-            if (failed || !MtrDump.init())
-                return result;
-            try {
-                init();
-                Object engine = MtrDump.main.get(null);
-                if (engine == null)
-                    return result;
-                String key = level.dimension().location().toString().replace(':', '/');
-                for (Object sim : (List<?>) MtrDump.simulators.get(engine)) {
-                    if (!key.equals(String.valueOf(MtrDump.dimension.get(sim)).replace(':', '/')))
-                        continue;
-                    for (Object siding : (Collection<?>) MtrDump.sidings.get(sim)) {
-                        Object depot = area.get(siding);
-                        if (depot == null || ((List<?>) routeIds.get(depot)).isEmpty())
-                            continue;
-                        long millis = (long) journeyTime.invoke(siding);
-                        Map<Turn, Integer> turns = readTurns && millis > 0 ? turns(siding) : Map.of();
-                        result.depots.computeIfAbsent((long) id.invoke(depot), ignored -> new ArrayList<>())
-                                .add(new SidingDuty(millis, (long) sidingMaxVehicles.invoke(siding), turns));
-                    }
-                    for (Object route : ((Map<?, ?>) routeMap.get(sim)).values())
-                        result.published.put((long) id.invoke(route), (List<?>) durations.get(route));
-                    break;
+    /** Queue work on the owner of MTR's mutable state, including with threaded simulation enabled. */
+    static void onSimulator(ServerLevel level, SimulatorAction action, Consumer<Exception> failed)
+            throws ReflectiveOperationException {
+        if (!MtrDump.init())
+            throw new IllegalStateException("MTR reflection is unavailable");
+        Object engine = MtrDump.main.get(null);
+        String key = level.dimension().location().toString().replace(':', '/');
+        if (engine != null)
+            for (Object sim : (List<?>) MtrDump.simulators.get(engine))
+                if (key.equals(String.valueOf(MtrDump.dimension.get(sim)).replace(':', '/'))) {
+                    sim.getClass().getMethod("run", Runnable.class).invoke(sim, (Runnable) () -> {
+                        try {
+                            action.run(sim);
+                        } catch (ReflectiveOperationException | RuntimeException e) {
+                            failed.accept(e);
+                        }
+                    });
+                    return;
                 }
-                return result;
-            } catch (ReflectiveOperationException | RuntimeException e) {
-                failed = true;
-                CityWorldMod.LOGGER.warn("CityWorld: could not read MTR's generated duties: {}", e.toString());
-                return new Read();
+        throw new IllegalStateException("MTR simulator unavailable for " + key);
+    }
+
+    /** A snapshot of generated duties and any known yard legs, with no live MTR objects. */
+    record Read(Map<Long, List<SidingDuty>> depots, Map<Long, List<Long>> published,
+            Map<Long, Generation> generations, Map<Long, YardLeg> outboundYards, Map<Long, YardLeg> inboundYards) {
+
+        static final Read EMPTY = new Read(Map.of(), Map.of(), Map.of(), Map.of(), Map.of());
+
+        private static Field area, routeIds, routeMap, durations, generationCallback;
+        private static Field outbound, main, inbound;
+        private static Method journeyTime, sidingMaxVehicles, sidingManual, opposite, first, second, x, y, z;
+        private static Method id, platformId, lastGeneratedMillis;
+
+        static Read capture(Object sim, boolean readTurns) throws ReflectiveOperationException {
+            init();
+            Map<Long, List<SidingDuty>> depots = new HashMap<>();
+            Map<Long, List<Long>> published = new HashMap<>();
+            Map<Long, Generation> generations = new HashMap<>();
+            Map<Long, YardLeg> outboundYards = new HashMap<>(), inboundYards = new HashMap<>();
+            for (Object depot : (Collection<?>) MtrDump.depots.get(sim))
+                generations.put((long) id.invoke(depot), generation(depot));
+            for (Object siding : (Collection<?>) MtrDump.sidings.get(sim)) {
+                Object depot = area.get(siding);
+                if (depot == null || ((List<?>) routeIds.get(depot)).isEmpty())
+                    continue;
+                var sidings = depots.computeIfAbsent((long) id.invoke(depot), ignored -> new ArrayList<>());
+                if ((boolean) sidingManual.invoke(siding))
+                    continue;
+                long millis = (long) journeyTime.invoke(siding);
+                Map<Turn, Integer> dutyTurns = Map.of();
+                if (readTurns) {
+                    List<?> out = (List<?>) outbound.get(siding), run = (List<?>) main.get(siding),
+                            back = (List<?>) inbound.get(siding);
+                    if (millis > 0)
+                        dutyTurns = turns(out, run, back);
+                    long sidingId = (long) id.invoke(siding);
+                    if (!out.isEmpty())
+                        outboundYards.put(sidingId, new YardLeg((long) platformId.invoke(out.getLast()),
+                                turns(out, run.isEmpty() ? List.of() : run.subList(0, 1))));
+                    if (!back.isEmpty()) {
+                        long platform = (long) platformId.invoke(back.getFirst());
+                        // MTR removes the duplicate platform at the join when it stitches the return leg.
+                        if (platform == 0 && millis > 0 && !run.isEmpty())
+                            platform = (long) platformId.invoke(run.getLast());
+                        inboundYards.put(sidingId, new YardLeg(platform,
+                                turns(run.isEmpty() ? List.of() : run.subList(run.size() - 1, run.size()), back)));
+                    }
+                }
+                sidings.add(new SidingDuty(millis, (long) sidingMaxVehicles.invoke(siding), dutyTurns));
             }
+            for (Object route : ((Map<?, ?>) routeMap.get(sim)).values()) {
+                List<Long> times = new ArrayList<>();
+                for (Object duration : (List<?>) durations.get(route))
+                    times.add(((Number) duration).longValue());
+                published.put((long) id.invoke(route), List.copyOf(times));
+            }
+            depots.replaceAll((id, duties) -> List.copyOf(duties));
+            return new Read(Map.copyOf(depots), Map.copyOf(published), Map.copyOf(generations),
+                    Map.copyOf(outboundYards), Map.copyOf(inboundYards));
         }
 
-        private static void init() throws ReflectiveOperationException {
+        static Generation generation(Object depot) throws ReflectiveOperationException {
+            return new Generation((long) lastGeneratedMillis.invoke(depot), MtrDump.depotStatus.invoke(depot).toString(),
+                    generationCallback.get(depot) != null);
+        }
+
+        private static synchronized void init() throws ReflectiveOperationException {
             if (journeyTime != null)
                 return;
             String prefix = "org.mtr.core.data.";
             Class<?> siding = Class.forName(prefix + "Siding");
-            Class<?> depot = Class.forName("org.mtr.core.generated.data.DepotSchema");
+            Class<?> depot = Class.forName(prefix + "Depot");
             Class<?> rail = Class.forName(prefix + "SavedRailBase");
             Class<?> path = Class.forName(prefix + "PathData");
             Class<?> point = Class.forName(prefix + "Position");
             Class<?> route = Class.forName(prefix + "Route");
             area = field(rail, "area");
-            routeIds = field(depot, "routeIds");
+            routeIds = field(depot.getSuperclass(), "routeIds");
+            generationCallback = field(depot, "onGenerationComplete");
+            lastGeneratedMillis = depot.getMethod("getLastGeneratedMillis");
             routeMap = Class.forName(prefix + "Data").getField("routeIdMap");
             durations = route.getField("durations");
             id = MtrDump.depotId;
@@ -209,14 +269,17 @@ final class MtrCapacity {
             main = field(siding, "pathMainRoute");
             inbound = field(siding, "pathMainRouteToSiding");
             sidingMaxVehicles = siding.getMethod("getMaxVehicles");
+            sidingManual = siding.getMethod("getIsManual");
+            platformId = path.getMethod("getSavedRailBaseId");
             opposite = path.getMethod("isOppositeRail", path);
             first = path.getMethod("getOrderedPosition1");
             second = path.getMethod("getOrderedPosition2");
             x = point.getMethod("getX");
             y = point.getMethod("getY");
             z = point.getMethod("getZ");
-            journeyTime = siding.getDeclaredMethod("getJourneyTime");
-            journeyTime.setAccessible(true);
+            Method method = siding.getDeclaredMethod("getJourneyTime");
+            method.setAccessible(true);
+            journeyTime = method;
         }
 
         private static Field field(Class<?> type, String name) throws ReflectiveOperationException {
@@ -225,18 +288,18 @@ final class MtrCapacity {
             return field;
         }
 
-        private static Map<Turn, Integer> turns(Object siding) throws ReflectiveOperationException {
+        private static Map<Turn, Integer> turns(List<?>... legs) throws ReflectiveOperationException {
             Map<Turn, Integer> turns = new HashMap<>();
             Object previous = null;
-            for (Field leg : List.of(outbound, main, inbound))
-                for (Object segment : (List<?>) leg.get(siding)) {
+            for (List<?> leg : legs)
+                for (Object segment : leg) {
                     if (previous != null && (boolean) opposite.invoke(previous, segment)) {
                         Turn key = new Turn(point(first.invoke(segment)), point(second.invoke(segment)));
                         turns.merge(key, 1, Integer::sum);
                     }
                     previous = segment;
                 }
-            return turns;
+            return Map.copyOf(turns);
         }
 
         private static Point point(Object position) throws ReflectiveOperationException {
@@ -244,11 +307,15 @@ final class MtrCapacity {
                     ((Number) z.invoke(position)).longValue());
         }
 
-        Duty duty(long id, Duty fallback) {
-            List<SidingDuty> sidings = depots.getOrDefault(id, List.of());
+        Duty duty(long id) {
+            List<SidingDuty> sidings = depots.get(id);
+            if (sidings == null)
+                return null;
+            if (sidings.isEmpty())
+                return new Duty(0, -1, Map.of());
             List<SidingDuty> generated = sidings.stream().filter(s -> s.milliseconds() > 0).toList();
             if (generated.isEmpty())
-                return fallback;
+                return null;
             // Use the longest journey and highest turn count on each rail, so any siding can take a departure.
             double seconds = 0;
             long trains = 0;

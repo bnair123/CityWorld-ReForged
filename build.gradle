@@ -235,3 +235,22 @@ idea {
 
 // A port across several API generations produces more than javac's default hundred errors; show them all.
 tasks.withType(JavaCompile).configureEach { options.compilerArgs += ['-Xmaxerrs', '5000'] }
+
+def compileMtrCapacityChecks = tasks.register('compileMtrCapacityChecks', JavaCompile) {
+    source = files('scripts/mtrnet/MtrCapacityChecks.java')
+    classpath = sourceSets.main.output.classesDirs
+    destinationDirectory = layout.buildDirectory.dir('classes/mtrCapacityChecks')
+    javaCompiler = tasks.named('compileJava', JavaCompile).flatMap { it.javaCompiler }
+}
+
+tasks.register('mtrCapacityChecks') {
+    dependsOn(compileMtrCapacityChecks)
+    doLast {
+        def classes = files(compileMtrCapacityChecks.get().destinationDirectory, sourceSets.main.output.classesDirs)
+        new URLClassLoader(classes.files.collect { it.toURI().toURL() } as URL[],
+                ClassLoader.getPlatformClassLoader()).withCloseable { loader ->
+            loader.loadClass('me.daddychurchill.CityWorld.integration.mtr.MtrCapacityChecks').getMethod('run').invoke(null)
+        }
+    }
+}
+tasks.named('check') { dependsOn('mtrCapacityChecks') }
