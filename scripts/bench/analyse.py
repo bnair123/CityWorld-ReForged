@@ -9,8 +9,11 @@ import json
 from pathlib import Path
 from statistics import median
 
+from topology import places as turn_places
+
 TOLERANCE_MS = 1000
 MINUTE = 60_000
+LAYOUTS = ("single", "twin", "tandem", "island", "loop")  # station-layout fixtures (layouts.py): bounds, no patch
 
 
 def stats(values):
@@ -25,18 +28,26 @@ def normal_rail(ends):
     return tuple(sorted((tuple(ends[:3]), tuple(ends[3:])))) if ends and len(ends) == 6 else None
 
 
-def valid_turn(slot):
-    fields = ("launchMs", "entryMs", "reverseMs", "exitMs", "rearClearMs")
-    return (slot.get("reversals") == 1 and all(key in slot for key in fields)
+def valid_turn(slot, reverses=True):
+    """A complete ledger turn: in order launch, entry, (reverse,) exit and rear clear; one reversal, or none on a loop."""
+    fields = (("launchMs", "entryMs", "reverseMs", "exitMs", "rearClearMs") if reverses
+              else ("launchMs", "entryMs", "exitMs", "rearClearMs"))
+    return (slot.get("reversals", 0) == int(reverses) and all(key in slot for key in fields)
             and [slot[key] for key in fields] == sorted(slot[key] for key in fields))
 
 
 class Trace:
-    def __init__(self, fixture, slots, window_start):
+    def __init__(self, fixture, slots, window_start, window_end=float("inf")):
         self.window_start = window_start
         self.rail_names = {normal_rail(rail["a"][:3] + rail["b"][:3]): rail["name"] for rail in fixture["rails"]}
-        self.conflict = {fixture["gates"][key] for key in ("entry", "reversal", "exit")}
+        # each place's gates and conflict rails; the legacy gates are one place "" whose conflict is entry, reversal, exit
+        self.places = {name: dict(place, conflict=set(place["rails"]), pre=set(place.get("preEntry", [])))
+                       for name, place in turn_places(fixture).items()}
+        self.conflict = set().union(*(place["conflict"] for place in self.places.values()))
         self.gates = fixture["gates"]
+        self.place_bins = defaultdict(Counter)
+        self.layout = "places" in fixture
+        self.window_end = window_end
         self.by_train = defaultdict(list)
         for i, slot in enumerate(slots):
             if "trainId" in slot:
@@ -59,6 +70,12 @@ class Trace:
             if time <= self.slots[index].get("returnMs", float("inf")) + TOLERANCE_MS:
                 return index
         return None
+
+    def place(self, index):
+        return self.places[self.slots[index].get("place", "")]
+
+    def reverses(self, index):
+        return self.place(index).get("reversal") is not None
 
     def add(self, row):
         time = row["ms"]
@@ -95,19 +112,25 @@ class Trace:
                 continue
             positions.append((name, train))
             crossing = self.crossing[index]
-            if name == self.gates["entry"]:
+            place = self.place(index)
+            if name == place["entry"]:
                 crossing.setdefault("entry", time)
-            if name == self.gates["exit"]:
+            if name == place["exit"]:
                 crossing.setdefault("exit", time)
-            elif "exit" in crossing and name not in self.conflict:
+            elif "exit" in crossing and name not in place["conflict"]:
                 crossing.setdefault("pastExit", time)
-        occupied = any(name in self.conflict for name, _ in positions)
+        busy = {key: any(name in place["conflict"] for name, _ in positions) for key, place in self.places.items()}
+        occupied = any(busy.values())
         held = Counter()
+        by_place = defaultdict(Counter)
         for name, train in positions:
             if train.get("held") and train.get("platform") is None:
                 held["held"] += 1
-                if name == self.gates.get("preEntry"):
-                    held["gateHeld" if occupied else "gateFreeHeld"] += 1
+                gate = next((key for key, place in self.places.items() if name in place["pre"]), None)
+                if gate is not None:
+                    key = "gateHeld" if busy[gate] else "gateFreeHeld"
+                    held[key] += 1
+                    by_place[gate][key] += 1
                 elif name.startswith(self.gates.get("sinkPrefix", "return")) or name.startswith("sink-"):
                     held["sinkHeld"] += 1
                 elif name not in self.conflict:
@@ -119,10 +142,22 @@ class Trace:
         bucket["gateFreeHeldSamples"] += int(held["gateFreeHeld"] > 0)
         bucket["upstreamHeldSamples"] += int(held["upstreamHeld"] > 0 and not occupied)
         bucket["sinkHeldSamples"] += int(held["sinkHeld"] > 0)
+        if self.layout and self.window_start <= time < self.window_end:
+            for key in self.places:
+                self.place_bins[key]["samples"] += 1
+                self.place_bins[key]["busySamples"] += int(busy[key])
+                self.place_bins[key]["gateBlockedSamples"] += int(by_place[key]["gateHeld"] > 0)
+                self.place_bins[key]["gateFreeHeldSamples"] += int(by_place[key]["gateFreeHeld"] > 0)
 
     def verified_turn(self, index):
         slot = self.slots[index]
         events = self.crossing[index]
+        if not self.reverses(index):
+            # a loop: the turn is the run round it, entry to the tail past its last rail, with no reversal at all
+            return (valid_turn(slot, False) and all(key in events for key in ("entry", "exit", "pastExit"))
+                    and "reverse" not in events
+                    and abs(events["entry"] - slot["entryMs"]) <= TOLERANCE_MS
+                    and abs(events["pastExit"] - slot["exitMs"]) <= TOLERANCE_MS)
         return (valid_turn(slot) and all(key in events for key in ("entry", "exit", "pastExit", "reverse"))
                 and abs(events["entry"] - slot["entryMs"]) <= TOLERANCE_MS
                 and abs(events["pastExit"] - slot["exitMs"]) <= TOLERANCE_MS
@@ -138,7 +173,7 @@ def read_traces(report, paths):
     pilot_trace = None
     traces = {}
     for trial in trials:
-        trace = Trace(fixture, trial["slots"], trial.get("window1StartMs", 0))
+        trace = Trace(fixture, trial["slots"], trial.get("window1StartMs", 0), trial.get("windowEndMs", float("inf")))
         starts = [slot["scheduledMs"] for slot in trial["slots"]]
         if not starts:
             continue
@@ -186,6 +221,7 @@ def pilot_evidence(report, trace):
         for name in route["platforms"]:
             calls[ids.get(name)] = name
     pilot = {}
+    reversal_rails = {place.get("reversal") for place in turn_places(report["fixture"]).values()}
     for i, slot in enumerate(trace.slots):
         if not trace.verified_turn(i):
             errors.append(f"pilot gate transitions unverified for {slot['depot']}")
@@ -193,7 +229,7 @@ def pilot_evidence(report, trace):
         pilot[slot["depot"]] = slot
         for platform, name in calls.items():
             dwell = trace.dwells[i].get(platform)
-            if report["fixture"]["variant"] == "terminal" and name == report["fixture"]["gates"]["reversal"]:
+            if name in reversal_rails:
                 # MTR flips the path midway through the stop, which can end the telemetry platform event.
                 if ("arrive", platform) in trace.crossing[i]:
                     dwell = slot.get("terminalDwellMs", dwell)
@@ -228,10 +264,10 @@ def score(point, trace, pilot, errors):
         return dict(id=point["id"], status="inconclusive", reasons=[*reasons, "incomplete telemetry coverage"])
     if trace.gaps:
         reasons.append(f"{trace.gaps} telemetry gaps over {TOLERANCE_MS} ms or backward clock steps")
-    if any(slot.get("vanishedMs") or slot.get("reversals", 0) > 1 for slot in slots):
+    if any(slot.get("vanishedMs") or slot.get("reversals", 0) > int(trace.reverses(i)) for i, slot in enumerate(slots)):
         reasons.append("vehicle vanished or reversed unexpectedly")
     verified = {i for i, slot in enumerate(slots) if trace.verified_turn(i)}
-    if any(valid_turn(slot) and i not in verified for i, slot in enumerate(slots)):
+    if any(valid_turn(slot, trace.reverses(i)) and i not in verified for i, slot in enumerate(slots)):
         reasons.append("pocket crossings disagree with the slot ledger")
     expected_exit = [slot["dueMs"] + (pilot[slot["depot"]]["rearClearMs"] - pilot[slot["depot"]]["entryMs"]
                      if slot["depot"] in pilot else 0) for slot in slots]
@@ -319,18 +355,60 @@ def score(point, trace, pilot, errors):
     status = "inconclusive" if reasons else "unstable" if unstable else "stable"
     if unstable:
         reasons.append("DUT blockage with delivery deficit, spillback, or growing queue")
-    return dict(id=point["id"], status=status, reasons=reasons, offsetMs=point.get("offsetMs", 0),
+    extra = {}
+    if trace.layout:
+        extra["byPlace"] = by_place(trace, slots, cohort, verified, completed, start, stop, output_flow)
+    reverse_stats = [s for s in completed if "reverseMs" in s]
+    return dict(**extra,id=point["id"], status=status, reasons=reasons, offsetMs=point.get("offsetMs", 0),
                 offered=point.get("turnsPerMin"), cycleMs=point.get("cycleMs"), burst=point.get("burst"),
                 spacingMs=point.get("spacingMs"), cycles=cycles, flow=flow, totals=total, queueSeries=series,
                 queueOrBacklogSlope=round(rise, 3), maxSampleGapMs=trace.max_gap,
                 deliveredPerMin=round(count(cleared, start, stop) * MINUTE / (stop - start), 4),
                 waitingS=stats([delay / 1000 for delay in delays]),
-                entryToReverseS=stats([(s["reverseMs"] - s["entryMs"]) / 1000 for s in completed]),
-                reverseToHeadExitS=stats([(s["exitMs"] - s["reverseMs"]) / 1000 for s in completed]),
-                reverseToRearClearS=stats([(s["rearClearMs"] - s["reverseMs"]) / 1000 for s in completed]),
+                entryToReverseS=stats([(s["reverseMs"] - s["entryMs"]) / 1000 for s in reverse_stats]),
+                reverseToHeadExitS=stats([(s["exitMs"] - s["reverseMs"]) / 1000 for s in reverse_stats]),
+                reverseToRearClearS=stats([(s["rearClearMs"] - s["reverseMs"]) / 1000 for s in reverse_stats]),
                 conflictOccupancyS=stats([(s["rearClearMs"] - s["entryMs"]) / 1000 for s in completed]),
                 isolation=dict(dutGateBlocked=blocking, supportHeld=support, omittedSlots=omitted))
 
+
+def by_place(trace, slots, cohort, verified, completed, start, stop, output_flow):
+    """Per place: its share of the offered turns, what it delivered, and how busy and blocked its gate was."""
+    rows = {}
+    window = [i for i in cohort]
+    for key, place in trace.places.items():
+        mine = [i for i, slot in enumerate(slots) if slot.get("place") == key]
+        done = [slot for slot in completed if slot.get("place") == key]
+        clears = [slots[i]["rearClearMs"] for i in mine if i in verified]
+        bins = trace.place_bins[key]
+        rows[key] = dict(offeredTurns=sum(1 for i in window if slots[i].get("place") == key),
+                         deliveredPerMin=round(count(clears, start, stop) * MINUTE / (stop - start), 4),
+                         flow=output_flow(mine),
+                         waitingS=stats([(s["entryMs"] - s["dueMs"]) / 1000 for s in done]),
+                         conflictOccupancyS=stats([(s["rearClearMs"] - s["entryMs"]) / 1000 for s in done]),
+                         busyShare=round(bins["busySamples"] / bins["samples"], 3) if bins["samples"] else None,
+                         gateBlockedSamples=bins["gateBlockedSamples"],
+                         gateFreeHeldSamples=bins["gateFreeHeldSamples"])
+    total = sum(row["offeredTurns"] for row in rows.values())
+    for row in rows.values():
+        row["share"] = round(row["offeredTurns"] / total, 3) if total else None
+    return rows
+
+
+def place_findings(report):
+    """Which place MTR's generated path sent each depot to, against the fixture's intent (layout fixtures only)."""
+    fixture = report["fixture"]
+    if "places" not in fixture:
+        return {}, []
+    trials = [report.get("pilot", {}), *report["points"]]
+    readback = next((trial["readback"] for trial in trials if trial.get("readback")), {})
+    split = {depot: dict(place=data.get("place"), expected=data.get("expectedPlace")) for depot, data in readback.items()}
+    notes = [f"MTR sent {depot} to {row['place']}, the fixture meant {row['expected']}"
+             for depot, row in split.items() if row["expected"] and row["place"] != row["expected"]]
+    used = {row["place"] for row in split.values()}
+    if split and len(fixture["places"]) > 1 and len(used) == 1:
+        notes.append(f"MTR sends every service through {used.pop()}: the other place adds no capacity")
+    return split, notes
 
 
 def analyse_run(directory):
@@ -353,22 +431,27 @@ def analyse_run(directory):
             envelopes[f"{point['cycleMs']}ms-{style}"].append(point["burst"])
     geometry = {key: value for key, value in fixture.items() if key not in ("points", "timing")}
     fingerprint = hashlib.sha256(json.dumps([report["mtrVersion"], geometry], sort_keys=True).encode()).hexdigest()
+    extra = {}
+    split, notes = place_findings(report)
+    if "places" in fixture:
+        extra = dict(placeSplit=split, placeFindings=notes)
     return dict(runId=report["runId"], fixture=fixture["id"], variant=fixture["variant"], topologySha256=fingerprint,
                 speedKmh=fixture["speedKmh"], profile=fixture["profile"], benchStatus=report["status"],
                 fleetSpare=fixture["timing"]["fleetSpare"], points=points, pilotIssues=reasons,
-                burstEnvelope={group: max(values) for group, values in envelopes.items()})
+                burstEnvelope={group: max(values) for group, values in envelopes.items()}, **extra)
 
 
 def capacity_patch(runs):
     observations = defaultdict(list)
     for run in runs:
-        if run["variant"] != "pocket" or run["benchStatus"] != "done":
+        if run["variant"] not in ("pocket", *LAYOUTS) or run["benchStatus"] != "done":
             continue
         for point in run["points"]:
             if point.get("offered") is not None:
-                observations[run["fixture"], run["speedKmh"], run["profile"], run["topologySha256"]].append((run, point))
+                observations[run["fixture"], run["speedKmh"], run["profile"], run["topologySha256"],
+                             run["variant"]].append((run, point))
     patch, bounds, conflicts = {}, [], set()
-    for (fixture, speed, profile, _), trials in observations.items():
+    for (fixture, speed, profile, _, variant), trials in observations.items():
         stable = [point["offered"] for _, point in trials if point["status"] == "stable"]
         unstable = [point["offered"] for _, point in trials if point["status"] == "unstable"]
         if not stable:
@@ -388,7 +471,7 @@ def capacity_patch(runs):
         else:
             value = min(min(point["deliveredPerMin"], low) for _, point in accepted)
             ids = ", ".join(sorted({run["runId"] for run, _ in accepted + failed}))
-            if speed in (40, 80) and profile == "CityWorld Local":
+            if variant == "pocket" and speed in (40, 80) and profile == "CityWorld Local":
                 key = str(speed)
                 if key in patch:
                     conflicts.add(key)
