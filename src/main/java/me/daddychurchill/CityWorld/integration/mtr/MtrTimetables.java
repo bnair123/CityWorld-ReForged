@@ -503,6 +503,18 @@ public final class MtrTimetables {
             }
             if (problems.isEmpty()) {
                 busy = false;
+                List<String> short_ = new ArrayList<>();
+                int unallocated = 0;
+                for (var e : slots.entrySet()) {
+                    int have = live2.get(e.getKey()).allocated(e.getValue());
+                    if (have < e.getValue().length) {
+                        unallocated += e.getValue().length - have;
+                        short_.add(next.byDepot(e.getKey()).serviceId() + " " + have + " of " + e.getValue().length);
+                    }
+                }
+                if (!short_.isEmpty())
+                    CityWorldMod.LOGGER.warn("CityWorld: clock-face timetable {}: the fleet covers all but {} departure(s) "
+                            + "a day; sidings took {}", next.shortHash(), unallocated, String.join(", ", short_));
                 write(c.recordFile, verifiedRecord(applying, live2, slots));
                 verified(next, slots.keySet(), total, changed.size() + " depot(s) changed, their trains taken off");
                 return;
@@ -817,7 +829,9 @@ public final class MtrTimetables {
                     twice++;
             }
             long unknown = count.keySet().stream().filter(d -> !wanted.contains(d)).count();
-            if (missing > 0 || twice > 0 || unknown > 0)
+            // A departure no siding takes is one the depot's fleet cannot cover (MTR skips it in frequency mode
+            // too): a shortfall the record keeps and the log reports, not a wrong list.
+            if (twice > 0 || unknown > 0)
                 return "sidings allocated " + (slots.length - missing) + " of " + slots.length + " departure(s)"
                         + (twice > 0 ? ", " + twice + " twice" : "") + (unknown > 0 ? ", " + unknown + " not planned" : "");
             return null;

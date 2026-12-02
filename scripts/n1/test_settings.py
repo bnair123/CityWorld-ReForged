@@ -237,5 +237,12 @@ class ApplyTimetableTest(unittest.TestCase):
                  {"depotId": "7", "serviceId": "IC1", "slots": 864, "allocated": 865}]
         for kwargs in ({"depots": short}, {"state": "applying"}, {"sha": other}, {"depots": short[:1]}):
             with self.subTest(**{k: str(v)[:20] for k, v in kwargs.items()}), \
-                    self.assertRaisesRegex(RuntimeError, "fully allocated"):
+                    self.assertRaisesRegex(RuntimeError, "as verified"):
                 self.apply(self.verified(), **kwargs)
+
+    def test_accepts_departures_the_fleet_cannot_cover(self):
+        shortfall = [{"depotId": "-5", "serviceId": "L1", "slots": 1296, "allocated": 1000},
+                     {"depotId": "7", "serviceId": "IC1", "slots": 864, "allocated": 864}]
+        applied = self.apply(self.verified(), depots=shortfall)
+        self.assertEqual((applied["planned"], applied["allocated"]), (2160, 1864))
+        self.assertEqual(applied["depots"][0]["allocated"], 1000)

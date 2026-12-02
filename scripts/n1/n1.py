@@ -387,12 +387,15 @@ def apply_timetable(server, reader, log_until, record_path, sha, timeout, consol
     depots = [dict(depot_id=d["depotId"], service=d["serviceId"], slots=d["slots"], allocated=d["allocated"])
               for d in record["depots"]]
     if (record["state"] != "verified" or record["planSha256"] != sha or len(depots) != int(result.group("depots"))
-            or sum(d["allocated"] for d in depots) != int(result.group("slots"))
-            or any(d["allocated"] != d["slots"] for d in depots)):
-        raise RuntimeError(f"{record_path.name} does not record plan {sha[:12]} fully allocated. See {console}")
-    print(f"Clock-face plan {sha[:12]} verified: {len(depots)} depots, {result.group('slots')} departures a day "
-          f"({result.group('how')})")
-    return dict(applied=result.group("how"), depots=depots)
+            or sum(d["slots"] for d in depots) != int(result.group("slots"))
+            or any(not 0 <= d["allocated"] <= d["slots"] for d in depots)):
+        raise RuntimeError(f"{record_path.name} does not record plan {sha[:12]} as verified. See {console}")
+    # Departures no siding took are ones the fleet cannot cover: kept in the steps log, not an error.
+    planned = int(result.group("slots"))
+    allocated = sum(d["allocated"] for d in depots)
+    print(f"Clock-face plan {sha[:12]} verified: {len(depots)} depots, {planned} departures a day, "
+          f"{allocated} with a train ({result.group('how')})")
+    return dict(applied=result.group("how"), depots=depots, planned=planned, allocated=allocated)
 
 
 def sweep(run, args, steps):
