@@ -377,6 +377,22 @@ def sweep(run, args, steps):
                 if time.monotonic() >= deadline:
                     raise RuntimeError(f"MTR map/CityWorld telemetry did not become ready. See {console}")
                 time.sleep(1)
+            if args.build:
+                # A headless clone has no player, so CityWorld never revisits its depots: a new build's route
+                # revision (e.g. round 34's) reaches the world only through an explicit build of the area.
+                reader.seek(0, os.SEEK_END)
+                started = time.time_ns() // 1_000_000
+                send(server, f"cityworld trains build {args.build}")
+                planned = log_until(re.compile(r"CityWorld: building trains within .*?: (\d+) station\(s\), (\d+) depot\(s\) planned"
+                                               r"|Could not start the build"), args.command_timeout)
+                if not planned.group(1):
+                    raise RuntimeError(f"Build command failed. See {console}")
+                print(f"Building trains within {args.build}: {planned.group(1)} stations, {planned.group(2)} depots planned")
+                log_until(re.compile(r"CityWorld: Finished building trains"), args.build_timeout)
+                (run / "n1-build.json").write_text(json.dumps(dict(
+                    radius=args.build, stations=int(planned.group(1)), depots=int(planned.group(2)),
+                    start_wall_ms=started, end_wall_ms=time.time_ns() // 1_000_000)) + "\n", encoding="utf-8")
+                print(f"Build finished after {(time.time_ns() // 1_000_000 - started) / 60000:.1f} min")
             with (logs / "n1-collector.log").open("x") as output_collect:
                 env = dict(os.environ, no_proxy="localhost,127.0.0.1")
                 collector = subprocess.Popen(collect, cwd=run, stdout=output_collect, stderr=subprocess.STDOUT,
@@ -426,6 +442,10 @@ def main():
     parser.add_argument("--setting", action="append", default=[], type=setting,
                         metavar="PATH=VALUE", help="set a cities.transit.capacity value on a fresh clone (repeatable)")
     parser.add_argument("--every", type=int, default=30, help="collector poll seconds")
+    parser.add_argument("--build", type=int, metavar="RADIUS",
+                        help="first run /cityworld trains build RADIUS round spawn and wait until it finishes, so the jar's "
+                             "route revision reaches the headless clone")
+    parser.add_argument("--build-timeout", type=int, default=5400, help="seconds for --build to finish")
     parser.add_argument("--stop", action="store_true", help="request graceful shutdown of this run from another shell")
     args = parser.parse_args()
     args.setting = dict(args.setting)
