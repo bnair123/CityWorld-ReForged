@@ -514,6 +514,32 @@ def sweep(run, args, steps):
                     stations=int(planned.group(1)), depots=int(planned.group(2)),
                     start_wall_ms=started, end_wall_ms=time.time_ns() // 1_000_000)) + "\n", encoding="utf-8")
                 print(f"Build finished after {(time.time_ns() // 1_000_000 - started) / 60000:.1f} min")
+            if args.replan:
+                # A build gives some platforms new ids, so a plan exported from another build never verifies.
+                # Re-plan against this clone's own saved MTR data and swap the plan in before the reload.
+                reader.seek(0, os.SEEK_END)
+                send(server, "save-all flush")
+                log_until(re.compile(r"Saved the game"), args.command_timeout)
+                out = run / "replan"
+                out.mkdir(exist_ok=True)
+                request = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+                with request.open(API + "/mtr/api/map/stations-and-routes?dimension=0", timeout=60) as res:
+                    (out / "routes.json").write_bytes(res.read())
+                python = [sys.executable, "-I", str(COLLECTOR)]
+                subprocess.run(python + ["plan", "--save", str(world / "mtr/minecraft/overworld"),
+                                         "--api", str(out / "routes.json"), "--scenarios", args.replan[0],
+                                         "--out", str(out)], check=True, cwd=COLLECTOR.parent)
+                subprocess.run(python + ["timetable", "--plan", str(out / "plan.json"), "--variant", args.replan[1],
+                                         "--routes", str(out / "routes.json"), "--seed", str(WORLD_SEED),
+                                         "--out", str(out / "timetable.json")], check=True, cwd=COLLECTOR.parent)
+                fresh = load_plan(str(out / "timetable.json"))
+                plan_file.write_bytes(fresh[1])
+                timetable = dict(timetable, source=str(out / "timetable.json"),
+                                 sha256=hashlib.sha256(fresh[1]).hexdigest(), name=fresh[2].get("name", ""),
+                                 cycle_ms=fresh[2]["cycleMs"], services=len(fresh[2]["services"]))
+                (run / "n1-replan.json").write_text(json.dumps(timetable) + "\n", encoding="utf-8")
+                print(f"Re-planned against this build: plan {timetable['sha256'][:12]}, "
+                      f"{timetable['services']} services")
             with (logs / "n1-collector.log").open("x") as output_collect:
                 env = dict(os.environ, no_proxy="localhost,127.0.0.1")
                 collector = subprocess.Popen(collect, cwd=run, stdout=output_collect, stderr=subprocess.STDOUT,
@@ -591,6 +617,9 @@ def main():
                         help="fresh clone only: copy this clock-face plan (scripts/mtrnet timetable) into the clone's "
                              f"data/{TIMETABLE_FILE}, set {TIMETABLE_MODE}=clock_face, and run one step of --minutes "
                              "instead of headway steps")
+    parser.add_argument("--replan", nargs=2, metavar=("SCENARIOS", "VARIANT"),
+                        help="with --timetable-plan and --build: after the build, re-plan this scripts/mtrnet scenario "
+                             "variant against the clone's own MTR save and apply that plan instead")
     parser.add_argument("--timetable-timeout", type=int, default=1500,
                         help="seconds for CityWorld to verify the clock-face plan in MTR")
     parser.add_argument("--build-at", type=int, nargs=2, metavar=("X", "Z"),
@@ -614,6 +643,8 @@ def main():
         args.setting[TIMETABLE_MODE] = "clock_face"
     clock_face = bool(args.timetable_plan or args.setting.get(TIMETABLE_MODE) == "clock_face"
                       or cloned and json.loads((run / ".n1-clone.json").read_text(encoding="utf-8")).get("timetable"))
+    if args.replan and not (args.timetable_plan and args.build):
+        parser.error("--replan needs --timetable-plan (the clone's initial plan) and --build")
     if args.setting.get(TIMETABLE_MODE) == "clock_face" and not args.timetable_plan:
         parser.error(f"{TIMETABLE_MODE}=clock_face needs a plan: use --timetable-plan PATH")
     if clock_face and args.headways:
