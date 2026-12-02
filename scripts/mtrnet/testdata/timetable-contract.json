@@ -1,0 +1,144 @@
+{
+ "schemaVersion": 1,
+ "kind": "cityworld-mtr-timetable",
+ "name": "contract",
+ "world": {
+  "seed": "-8455314940522461491",
+  "dimension": "minecraft:overworld",
+  "mtrVersion": "4.1.0-beta.2"
+ },
+ "cycleMs": 200000,
+ "anchorUtcMsOfDay": 0,
+ "source": {
+  "planner": "test"
+ },
+ "services": [
+  {
+   "serviceId": "IC1",
+   "kind": "IC",
+   "depotId": "3625895808042791125",
+   "depotName": "Depot Two",
+   "routeIds": [
+    "-5512973178620121579",
+    "8274875614536422350"
+   ],
+   "departuresPerCycle": 2,
+   "depotPhaseMs": 78023,
+   "calls": [
+    {
+     "routeId": "-5512973178620121579",
+     "callIndex": 0,
+     "platformId": "6728328553095725686",
+     "stationId": "7289336409891889361",
+     "arrivalPhaseMs": null,
+     "departurePhaseMs": 48000
+    },
+    {
+     "routeId": "-5512973178620121579",
+     "callIndex": 1,
+     "platformId": "1614000820622118763",
+     "stationId": "-539147463363488490",
+     "arrivalPhaseMs": 132810,
+     "departurePhaseMs": null
+    },
+    {
+     "routeId": "8274875614536422350",
+     "callIndex": 0,
+     "platformId": "1614000820622118764",
+     "stationId": "-539147463363488490",
+     "arrivalPhaseMs": null,
+     "departurePhaseMs": 8000
+    },
+    {
+     "routeId": "8274875614536422350",
+     "callIndex": 1,
+     "platformId": "6728328553095725687",
+     "stationId": "7289336409891889361",
+     "arrivalPhaseMs": 100000,
+     "departurePhaseMs": null
+    }
+   ]
+  },
+  {
+   "serviceId": "L1",
+   "kind": "L",
+   "depotId": "-4951076816344335679",
+   "depotName": "Depot One",
+   "routeIds": [
+    "-8286689962219426103",
+    "5501158830937117826"
+   ],
+   "sidingIds": [
+    "-5",
+    "12"
+   ],
+   "departuresPerCycle": 3,
+   "depotPhaseMs": 55094,
+   "calls": [
+    {
+     "routeId": "-8286689962219426103",
+     "callIndex": 0,
+     "platformId": "5670245260782924120",
+     "stationId": "7289336409891889361",
+     "arrivalPhaseMs": null,
+     "departurePhaseMs": 8000
+    },
+    {
+     "routeId": "-8286689962219426103",
+     "callIndex": 1,
+     "platformId": "528025971203527019",
+     "stationId": "-539147463363488490",
+     "arrivalPhaseMs": 104818,
+     "departurePhaseMs": 114818
+    },
+    {
+     "routeId": "-8286689962219426103",
+     "callIndex": 2,
+     "platformId": "-6776632113348968693",
+     "stationId": "-7320451944393276760",
+     "arrivalPhaseMs": 188582,
+     "departurePhaseMs": null
+    },
+    {
+     "routeId": "5501158830937117826",
+     "callIndex": 0,
+     "platformId": "-6776632113348968693",
+     "stationId": "-7320451944393276760",
+     "arrivalPhaseMs": null,
+     "departurePhaseMs": 52000
+    },
+    {
+     "routeId": "5501158830937117826",
+     "callIndex": 1,
+     "platformId": "5670245260782924121",
+     "stationId": "7289336409891889361",
+     "arrivalPhaseMs": 101500,
+     "departurePhaseMs": null
+    }
+   ]
+  }
+ ],
+ "hubs": [
+  {
+   "stationId": "-539147463363488490",
+   "name": "S-539147463363488490",
+   "events": [
+    {
+     "serviceId": "IC1",
+     "routeId": "-5512973178620121579",
+     "callIndex": 1,
+     "arrivalPhaseMs": 132810,
+     "departurePhaseMs": null
+    },
+    {
+     "serviceId": "L1",
+     "routeId": "-8286689962219426103",
+     "callIndex": 1,
+     "arrivalPhaseMs": 171484,
+     "departurePhaseMs": 181484
+    }
+   ]
+  }
+ ],
+ "platformDwells": []
+}

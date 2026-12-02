@@ -142,6 +142,18 @@ class Network:
             out.append((d, rs, sidings))
         return out
 
+    def depot_siding_ids(self, depot):
+        """The saved sidings whose middle lies in a depot's area (how MTR gives a depot its sidings), ascending."""
+        a, b = depot['position1'], depot['position2']
+        x0, x1, z0, z1 = min(a['x'], b['x']), max(a['x'], b['x']), min(a['z'], b['z']), max(a['z'], b['z'])
+        out = []
+        for s in self.db.get('sidings', []):
+            p, q = s['position1'], s['position2']
+            x, z = (p['x'] + q['x']) / 2, (p['z'] + q['z']) / 2
+            if x0 <= x <= x1 and z0 <= z <= z1:
+                out.append(s['id'])
+        return sorted(out)
+
     def movements(self, rate_of):
         """Every train movement with its rate. rate_of(number) gives departures a minute for a service."""
         moves = []

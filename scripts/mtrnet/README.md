@@ -15,6 +15,7 @@ python -I cli.py series    <data dir>/game --out out           # summarise a col
 python -I cli.py sweep     <data dir>/game --out out           # classify the N1 headway steps
 python -I cli.py telemetry .../logs --out out                  # per-element numbers from MtrTelemetry's JSONL
 python -I cli.py collect   --api game=http://localhost:8888 --dump game=.../cityworld-mtr-trains.txt --minutes 120 --out <data dir>
+python -I cli.py timetable --plan <data dir>/plan/plan.json --variant retain-200 --routes <collector>/routes/<snapshot>.json.gz --out timetable.json
 ```
 
 - `--api` takes a base URL or a saved `stations-and-routes` JSON, so a world can be studied with the game closed.
@@ -88,6 +89,27 @@ the shortest stable one, since shortening headway increases load. The report als
 order and conflicting runs at the same headway. `--whole` checks a collector run with unknown nominal and
 realized headway, so it contributes no result to the system metric.
 
+## Clock-face timetable export
+
+`cli.py timetable` turns one `plan.json` variant into the plan CityWorld reads in `clock_face` mode
+(`cities.transit.timetable`; `MtrTimetablePlan.java` on the code branch). The contract is in `timetable.py`'s
+docstring. All ids are signed 64-bit decimal strings and all times are integer milliseconds. Each service names its
+depot, its routes in MTR's order, `departuresPerCycle` *n* and `depotPhaseMs`. CityWorld gives each siding the departures
+`floorMod(anchor + depotPhaseMs + j*cycleMs + floor(k*cycleMs/n), 86400000)` for every cycle *j* of the day and every *k*
+from 0 to *n*-1.
+
+The exporter step resolves and checks the plan's ids against a web-map snapshot that the collector saved
+(`routes/*.json.gz`, read only). Each route must exist and carry the service's number. It must list the depot's name
+and call at the plan's stations in the plan's order. The snapshot's hexadecimal ids are converted to the save's
+decimal ids. The snapshot has no siding ids. A `plan.json` made from a save carries `siding_ids` for each depot, and
+then CityWorld checks them exactly. Without them, CityWorld checks the live sidings itself.
+
+The exporter also refuses a cycle that does not divide the day, launch offsets that are not phase + k·cycle/n, and hub
+times that do not follow from their calls. `--seed`, `--dimension`, `--mtr-version` and `--anchor-ms` default to
+BypassCity, the overworld, MTR 4.1.0-beta.2 and midnight UTC. `testdata/timetable-contract.json` is the shared
+fixture: `test_timetable.py` writes and checks it, and Gradle's `mtrTimetableChecks` parses it in Java. To run a plan on
+an N1 clone, use `scripts/n1` `--timetable-plan`.
+
 ## Scenario ops
 
 A scenario file holds `{"scenarios": [{"name", "ops": [...]}]}`. The ops are applied in order:
@@ -113,6 +135,7 @@ A scenario file holds `{"scenarios": [{"name", "ops": [...]}]}`. The ops are app
 | `clockface.py` | Clock-face fit. |
 | `collect.py` | Collector. |
 | `sweep.py` | N1 step acceptance, delivery and bottleneck diagnostics, and the system headway metric. |
+| `timetable.py` | Clock-face plan export for CityWorld (`cli.py timetable`), checked against a collector snapshot. |
 | `telemetry.py` | Reads `cityworld-mtr-telemetry*.jsonl` (`-Dcityworld.mtrTelemetry=<ticks>`). It gives platform occupation and headway, hop run-time spread, turn-back rails (reverses a minute, gaps, time either side of the reverse), holds by next platform, and depot runs a minute. |
 | `msgpack_lite.py` | Minimal MessagePack decoder. |
 

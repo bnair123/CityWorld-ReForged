@@ -266,6 +266,16 @@ def main(argv=None):
     sp = sub.add_parser('plan', help='export and score a periodic service plan')
     common(sp)
     sp.add_argument('--scenarios', required=True, nargs='+', help='periodic plan scenario JSON files')
+    sp = sub.add_parser('timetable', help="export a plan variant as CityWorld's clock-face timetable JSON")
+    sp.add_argument('--plan', required=True, help="plan.json written by the plan command")
+    sp.add_argument('--variant', required=True, help='scenario name in plan.json, e.g. retain-200')
+    sp.add_argument('--routes', required=True,
+                    help="saved MTR web-map stations-and-routes snapshot (collector routes/*.json.gz) to check ids against")
+    sp.add_argument('--seed', required=True, help="the world's seed (decimal)")
+    sp.add_argument('--dimension', default='minecraft:overworld')
+    sp.add_argument('--mtr-version', default='4.1.0-beta.2')
+    sp.add_argument('--anchor-ms', type=int, default=0, help='UTC ms of the day where cycle phase 0 falls (default 0)')
+    sp.add_argument('--out', required=True, help='output file, e.g. <world>/data/cityworld_mtr_timetable.json')
     sp = sub.add_parser('series', help='summarise a collector run folder (<data dir>/<label>)')
     sp.add_argument('run')
     sp.add_argument('--out', default='mtrnet-out')
@@ -302,6 +312,13 @@ def main(argv=None):
             plan.run(Ctx(a), _write)
         except (OSError, ValueError, KeyError, TypeError) as error:
             sub.choices['plan'].error(str(error))
+        return
+    if a.cmd == 'timetable':
+        import timetable
+        try:
+            timetable.run(a)
+        except (OSError, ValueError, KeyError, TypeError) as error:
+            sub.choices['timetable'].error(str(error))
         return
     if a.cmd in ('sweep', 'telemetry'):
         try:

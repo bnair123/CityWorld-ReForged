@@ -55,6 +55,9 @@ def read_steps(path):
         raise ValueError(f'{path} has no steps')
     previous_end = None
     for step in sorted(steps, key=lambda row: row['start_wall_ms']):
+        if step.get('mode') == 'clock_face':
+            raise ValueError(f'{path} is a clock-face run (one step, no headway): analyse it with --whole; '
+                             'the slot-aware analyzer is not written yet')
         start, end = step['start_wall_ms'], step['end_wall_ms']
         frequency, headway = step['frequency'], step['headway']
         if not (start < end and frequency > 0 and math.isfinite(headway) and headway > 0):

@@ -99,6 +99,7 @@ def timetable(net, coef, services, moves, cycle, offsets, hubs):
             'departures_per_direction_per_cycle': count, 'directions': directions,
             'depot': {'name': depot['name'], 'id': str(depot['id']),
                       'saved_siding_rails': len({rail_key(net.g.E[i].rail) for i in sidings}),
+                      'siding_ids': [str(i) for i in net.depot_siding_ids(depot)],
                       'estimated_launch_offsets_s': [launch_offset + k * hw for k in range(count)]},
             'turn_backs': pockets,
             'far_end_turn_minimum_s_estimate': turn,
