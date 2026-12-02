@@ -59,6 +59,8 @@ def parse():
     parser.add_argument("--timeout", type=int, help="server deadline in seconds")
     parser.add_argument("--accept-eula", action="store_true", help="write eula=true in this run only")
     parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument("--port-offset", type=int, default=0,
+                        help="add this to the game and MTR ports, so several benches can run side by side")
     return parser.parse_args()
 
 
@@ -187,7 +189,11 @@ def archive(run):
 
 
 def main():
+    global GAME_PORT, WEB_PORT
     args = parse()
+    if not 0 <= args.port_offset <= 50:
+        raise ValueError("--port-offset must be 0-50")
+    GAME_PORT, WEB_PORT = GAME_PORT + args.port_offset, WEB_PORT + args.port_offset
     spec = selected_fixture(args)
     version, argfile, jars, java = inputs(args)
     findings = check(spec)
