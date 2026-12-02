@@ -76,7 +76,7 @@ The first run started 2026-12-01 20:42, collecting from the game (BypassCity, po
 command is stopped after 2 h, so restart it for longer runs. Each train appears once per direction it serves, so its
 deviation shows twice in a route's list.
 
-### 3. In-game telemetry (written, not yet compiled or run)
+### 3. In-game telemetry (built, used in every N1 run since 2026-12-02)
 
 The once-a-minute dump is too coarse to time a pocket turn or a platform occupation. `MtrTelemetry` (next to
 `MtrDump`, reusing its reflection handles; written 2026-12-01 against the MTR 4.1.0-beta.2 jar, still to be compiled
@@ -100,7 +100,7 @@ and smoke-tested):
   headways (successive `depart`s and `arrive`s along a section), depot exit rate, and run-time variance per hop.
   Run-time variance is what a clock face needs.
 
-### 4. Element tests (designed in `docs/ELEMENT-TESTS.md`, not built)
+### 4. Element tests (T1 built and run 2026-12-02; design in `docs/ELEMENT-TESTS.md`)
 
 Each test raises the offered load on one element until queues grow, and records the last steady load as that
 element's capacity. Run each at 40 and 80 km/h where a speed applies.
@@ -174,6 +174,101 @@ time, then the turns that move (turns/min, before → after):
 
 These match the corridor review. The package nearly doubles the modelled headroom by moving the binding turns onto
 Stoneport, but that only holds while 2.7 turns/min is the right pocket number. T1 decides it.
+
+## Results — overnight run, 2026-12-02
+
+All runs were headless, on copies (N1: BypassCity clone; T1: flat bench world). Nothing was merged into `mc1.21.1` or
+deployed to Arcadia. Data is in `CityWorld-mtrnet-data\2026-12-02\` and `…\bench-runs\`; branches
+`t3/network-measurement` (tooling, bench), `t3/rightsize` (capacity caps), `t3/clockface` (timetable).
+
+**A headless clone needs `--build`.** With no player, CityWorld never revisits a depot, so a new jar's route revision
+never reaches the clone. Without `/cityworld trains build` (N1 `--build 10300 --build-at -1770 1080`) a "round 34"
+sweep measures round 33. The build hangs one tick for over 60 s, so N1 runs with `max-tick-time=-1`.
+
+### N1 — system capacity (the shortest stable Local headway)
+
+A step fails when held trains grow faster than 0.1/min or a route's median lateness rises more than 10 s. **No
+round has a stable step yet; Mill Town binds in every one.**
+
+| Local headway | Round 33: held/min | Round 34: held/min | Round 34 right-sized: held/min | Calls delivered per 10 min (34 → right-sized) |
+|---|---|---|---|---|
+| 100 s | — | +0.19 | +0.12 | 1616 → 1805 |
+| 67 s | +0.73 (70-min hold) | +0.28 | **−0.16** | 2368 → 2024 |
+| 50 s | unstable | +0.93 | +0.58 | 2846 → 2193 |
+| 40 s | unstable | +1.45 | +0.28 | 3123 → 2212 |
+
+- **Right-sizing** (`cities.transit.capacity.*`: pocket 2.8 turns/min, fleet limit, metro 67 s) makes 67 s nearly
+  stable for Locals: held trains shrink and the longest queue is flat. The step fails only on metro Blue and Red
+  lateness, +14 to +17 s at every step, which comes from the 67 s metro setting, not the Locals.
+- **It buys stability with fewer trains.** Below 67 s the fleet limit holds delivered calls at about 2200 per
+  10 min. Round 34 delivers more but builds queues that keep growing, as the 70-min round-33 hold showed.
+- **What-ifs** (`whatif/whatif.md`): SW-8 (join L25 and L47) takes Shorewick from 116% to 58%; MT-8 (end ICE36 and
+  ICE64 at Ravenridge, flip ICE17) takes Mill Town from 174% to 77%. Foxhurst binds next (116%). Mill Town at 50 s
+  also needs a layout from the table below.
+
+### T1 — turn capacity per station end, measured
+
+Bench fixtures (`t1-<layout>-<speed>`), four sources, explicit 50/50 departures per reversing place, 5 min warm-up
+and a 10 min window per point.
+
+| Layout | Model estimate | Carries cleanly | Next step offered |
+|---|---|---|---|
+| Single pocket, 40 km/h (Mill Town today) | 2.7 | 3.1 (N1 telemetry, not the bench) | — |
+| Single pocket, 80 km/h | 2.9 | 3 | 4: gridlock (0.1/min) |
+| Twin pockets, 80 km/h | 5.2 | 6 (waits p90 < 3 s) | 7: gridlock |
+| Tandem pockets, 80 km/h | 5.9 | 6 (sidings 63% busy) | 7: gridlock |
+| Balloon loop, 60 km/h | 7.3 | 7 | 8: delivers 7.2, waits grow |
+
+- **A pocket past capacity gridlocks, it does not queue.** Delivery falls to ~0.1/min with trains blocking each
+  other at the gates. Any cap must sit below capacity, not at it. Only the loop saturates gracefully.
+- **The frame was not the limit:** the loop carried 7 through the same four-source frame where twin and tandem
+  failed at 7.
+- MTR sent every train to its assigned pocket (place split 50/50 exactly).
+- `analyse.py` labels every point "inconclusive" (pilot dwell unverified on lanes a source does not use). That is a
+  bookkeeping gap; the turn data is valid.
+
+**For Mill Town (5.4 turns/min offered):** MT-8 brings it to about 2.4, inside a single pocket. Twin or tandem
+pockets carry 6, a thin margin on today's service. Only a loop leaves room for 50 s Locals.
+
+### Clock face — smoke test
+
+The opt-in clock face (`cities.transit.timetable.mode=clock_face`, plan from `scripts/mtrnet timetable`) writes each
+depot's `realTimeDepartures` from a 200 s cycle and reads them back.
+
+- **A plan pins MTR platform ids, and every train build gives some platforms new ids** (IC72's changed in each of
+  three builds while station sequences stayed the same). A plan from another build never verifies. N1 `--replan`
+  re-plans after the build against the clone's own save. **In game this happens whenever CityWorld rebuilds a depot,
+  so a shipped clock face must key calls by station and platform name, or re-plan inside the mod.**
+- **The fleet cannot cover every slot.** With today's sidings, 9 of 26 services got only part of their departures a
+  train (L71 1000 of 1296, IC72 814 of 864): they need nearly their whole siding fleet for a round trip at 67 or
+  100 s. Frequency mode skips the same departures silently. Readback now records this shortfall instead of failing.
+
+**The 40-minute hold** (`n1-clockface4`, plan `r34-smoke-200`, L 67 s / IC 100 s on a 200 s cycle, round 34 lines,
+not right-sized): the plan applied to all 26 depots; 30040 of 31104 daily departures had a train. Applying it takes
+every train off, so the network refills over the first ~20 minutes. Compared with round 34's 67 s frequency step
+(also refilling from near empty, 25 min long), from telemetry samples:
+
+| Minutes in | 0 | 10 | 20 | 25 | 30 | 35 |
+|---|---|---|---|---|---|---|
+| Clock face: trains on routes | 46 | 221 | 316 | 328 | 339 | 356 |
+| Clock face: held | 0 | 0 | 2 | 22 | 53 | 90 |
+| Clock face: arrivals/min | 72 | 165 | 232 | 233 | 233 | 227 |
+| Clock face: median / p90 lateness (s) | 0 / 2 | 1 / 7 | 3 / 22 | 5 / 46 | 7 / 54 | 8 / 53 |
+| Frequency 67 s: held | 0 | 0 | 1 | — | — | — |
+| Frequency 67 s: arrivals/min | 49 | 210 | 287 | — | — | — |
+| Frequency 67 s: median / p90 lateness (s) | 0 / 3 | 1 / 15 | 4 / 28 | — | — | — |
+
+- **For the first 20 minutes the clock face keeps time** as well as frequency mode does (p90 22 s vs 28 s).
+- **Then Mill Town jams.** Held trains go from 2 to 90 in 15 minutes; 81 of 96 held trains were heading for Mill
+  Town (L28, L73, L50, IC72, ICE64, ICE17, ICE36). Arrivals stop rising at about 233/min against frequency mode's
+  287/min at 20 minutes; ICE64 ends 96 s late. The server also fell behind (1–3 "can't keep up" a minute, up to 5 s)
+  throughout the hold, which it did not in the frequency runs outside builds.
+- **Reading:** aligned departures send Mill Town's turns in bursts, and T1 shows a pocket past capacity gridlocks
+  rather than queues. The clock face cannot be judged until Mill Town has headroom (MT-8, or a twin/tandem/loop
+  layout). The frequency step was only 25 minutes, so this run cannot show that frequency mode would have held past
+  25 minutes; the 70-minute round-33 hold at 67 s did not.
+- **Not measured yet:** transfer waits at hubs and departure punctuality against planned slots (the slot-aware
+  analyser is not written). `cli.py sweep --whole` is inconclusive on this run (too few dumps per window).
 
 ## Clock face
 
