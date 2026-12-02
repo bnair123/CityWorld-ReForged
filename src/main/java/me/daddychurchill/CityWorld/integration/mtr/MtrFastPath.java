@@ -8,6 +8,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.PriorityQueue;
+import java.util.Set;
 
 import me.daddychurchill.CityWorld.CityWorldMod;
 
@@ -41,6 +42,16 @@ public final class MtrFastPath {
 
     private static volatile boolean failed;
     private static volatile boolean announced;
+    /**
+     * Bench-only steering (the element bench's twin pockets): for a hop leaving the saved rail (platform or siding) with
+     * this id, a move over one of these rails ({@link #steerKey}) costs {@link #STEER_PENALTY} more, so the search takes
+     * another way when there is one. Empty, as it always is outside the bench: no hop is touched.
+     */
+    private static volatile Map<Long, Set<String>> steering = Map.of();
+    public static final long STEER_PENALTY = 3_600_000;
+    private static volatile boolean steerFailed;
+    private static Field startSavedRail;
+    private static Method savedRailId, nodePosition, getX, getY, getZ;
     private static Field completed, startNode, endNode, data;
     private static Method getConnections, node, duration, waitingTime, routeId;
 
@@ -101,7 +112,7 @@ public final class MtrFastPath {
         try {
             if (completed.getBoolean(finder))
                 return null; // answered before: MTR returns its data
-            List<Object> path = search(finder, startNode.get(finder), endNode.get(finder));
+            List<Object> path = search(finder, startNode.get(finder), endNode.get(finder), avoided(finder));
             if (path == null)
                 return null;
             @SuppressWarnings("unchecked")
@@ -122,7 +133,8 @@ public final class MtrFastPath {
     }
 
     /** The moves from start to end, the quickest (then the fewest); empty when there is none; null past the bound. */
-    private static List<Object> search(Object finder, Object start, Object end) throws ReflectiveOperationException {
+    private static List<Object> search(Object finder, Object start, Object end, Set<String> avoid)
+            throws ReflectiveOperationException {
         PriorityQueue<Step> open = new PriorityQueue<>((a, b) -> a.time != b.time ? Long.compare(a.time, b.time)
                 : Integer.compare(a.moves, b.moves));
         Map<Object, long[]> best = new HashMap<>();
@@ -150,6 +162,8 @@ public final class MtrFastPath {
                     continue; // MTR's search takes no move that takes no time
                 long t = s.time + d + (Long) waitingTime.invoke(move);
                 Object n = node.invoke(move);
+                if (avoid != null && avoid.contains(steerKey(s.node, n)))
+                    t += STEER_PENALTY;
                 long[] nb = best.get(n);
                 if (nb != null && (t > nb[0] || t == nb[0] && s.moves + 1 >= nb[1]))
                     continue;
@@ -158,5 +172,53 @@ public final class MtrFastPath {
             }
         }
         return List.of();
+    }
+
+    /** Whether CityWorld answers depot path searches (steering needs it). */
+    public static boolean on() {
+        return ON && !failed;
+    }
+
+    /** Replaces the bench's steering: saved rail id of a hop's start, to the rails ({@link #steerKey}) it avoids. */
+    public static void steer(Map<Long, Set<String>> avoid) {
+        steering = Map.copyOf(avoid);
+    }
+
+    /** A rail's key for steering: its two end blocks, either way round. */
+    public static String steerKey(long x1, long y1, long z1, long x2, long y2, long z2) {
+        String a = x1 + "," + y1 + "," + z1, b = x2 + "," + y2 + "," + z2;
+        return a.compareTo(b) <= 0 ? a + "|" + b : b + "|" + a;
+    }
+
+    private static String steerKey(Object from, Object to) throws ReflectiveOperationException {
+        Object a = nodePosition.invoke(from), b = nodePosition.invoke(to);
+        return steerKey((Long) getX.invoke(a), (Long) getY.invoke(a), (Long) getZ.invoke(a), (Long) getX.invoke(b),
+                (Long) getY.invoke(b), (Long) getZ.invoke(b));
+    }
+
+    /** The rails this hop avoids, or null: no steering (always, outside the bench), or steering that cannot be read. */
+    private static Set<String> avoided(Object finder) {
+        Map<Long, Set<String>> rules = steering;
+        if (rules.isEmpty() || steerFailed)
+            return null;
+        try {
+            if (startSavedRail == null) {
+                startSavedRail = finder.getClass().getField("startSavedRail");
+                Object node = startNode.get(finder);
+                nodePosition = node.getClass().getMethod("position");
+                Class<?> position = nodePosition.getReturnType();
+                getX = position.getMethod("getX");
+                getY = position.getMethod("getY");
+                getZ = position.getMethod("getZ");
+            }
+            Object rail = startSavedRail.get(finder);
+            if (savedRailId == null)
+                savedRailId = rail.getClass().getMethod("getId");
+            return rules.get((Long) savedRailId.invoke(rail));
+        } catch (ReflectiveOperationException | RuntimeException e) {
+            steerFailed = true;
+            CityWorldMod.LOGGER.warn("CityWorld: bench steering is off, MTR's path finder could not be read: {}", e.toString());
+            return null;
+        }
     }
 }

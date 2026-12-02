@@ -1,0 +1,292 @@
+{
+  "id": "t1-island-80",
+  "variant": "island",
+  "profile": "CityWorld Local",
+  "speedKmh": 80,
+  "notes": "03 centre island: two two-way turn-back platforms reached from the west through track, the far one over a crossing node X (-68,0) whose four rails share a third block; a turning train calls once (10 s) and reverses there; routes pick the centre track (steering by platform)",
+  "rails": [
+    {"name": "app-728", "a": [-728, 65, -8, 0], "b": [-696, 65, -8, 0], "speed": 80, "back": 0},
+    {"name": "app-696", "a": [-696, 65, -8, 0], "b": [-664, 65, -8, 0], "speed": 80, "back": 0},
+    {"name": "app-664", "a": [-664, 65, -8, 0], "b": [-632, 65, -8, 0], "speed": 80, "back": 0},
+    {"name": "app-632", "a": [-632, 65, -8, 0], "b": [-600, 65, -8, 0], "speed": 80, "back": 0},
+    {"name": "app-600", "a": [-600, 65, -8, 0], "b": [-568, 65, -8, 0], "speed": 80, "back": 0},
+    {"name": "app-568", "a": [-568, 65, -8, 0], "b": [-536, 65, -8, 0], "speed": 80, "back": 0},
+    {"name": "app-536", "a": [-536, 65, -8, 0], "b": [-504, 65, -8, 0], "speed": 80, "back": 0},
+    {"name": "app-504", "a": [-504, 65, -8, 0], "b": [-472, 65, -8, 0], "speed": 80, "back": 0},
+    {"name": "app-472", "a": [-472, 65, -8, 0], "b": [-440, 65, -8, 0], "speed": 80, "back": 0},
+    {"name": "app-440", "a": [-440, 65, -8, 0], "b": [-408, 65, -8, 0], "speed": 80, "back": 0},
+    {"name": "app-408", "a": [-408, 65, -8, 0], "b": [-376, 65, -8, 0], "speed": 80, "back": 0},
+    {"name": "app-376", "a": [-376, 65, -8, 0], "b": [-344, 65, -8, 0], "speed": 80, "back": 0},
+    {"name": "app-344", "a": [-344, 65, -8, 0], "b": [-312, 65, -8, 0], "speed": 80, "back": 0},
+    {"name": "app-312", "a": [-312, 65, -8, 0], "b": [-280, 65, -8, 0], "speed": 80, "back": 0},
+    {"name": "app-280", "a": [-280, 65, -8, 0], "b": [-248, 65, -8, 0], "speed": 80, "back": 0},
+    {"name": "app-248", "a": [-248, 65, -8, 0], "b": [-216, 65, -8, 0], "speed": 80, "back": 0},
+    {"name": "app-216", "a": [-216, 65, -8, 0], "b": [-184, 65, -8, 0], "speed": 80, "back": 0},
+    {"name": "app-184", "a": [-184, 65, -8, 0], "b": [-152, 65, -8, 0], "speed": 80, "back": 0},
+    {"name": "app-152", "a": [-152, 65, -8, 0], "b": [-120, 65, -8, 0], "speed": 80, "back": 0},
+    {"name": "app-120", "a": [-120, 65, -8, 0], "b": [-88, 65, -8, 0], "speed": 80, "back": 0},
+    {"name": "C1-in", "a": [-88, 65, -8, 0], "b": [-48, 65, -4, 0], "speed": 80, "back": 0, "signal": 16351261},
+    {"name": "C1", "a": [-48, 65, -4, 0], "b": [48, 65, -4, 0], "speed": 80, "back": 80, "signal": 16351261, "platform": true, "turnBack": true},
+    {"name": "C1-x", "a": [-48, 65, -4, 4], "b": [-68, 65, 0, 4], "speed": 80, "back": 0, "signals": [16351261, 16765440]},
+    {"name": "C1-out", "a": [-68, 65, 0, 4], "b": [-88, 65, 8, 4], "speed": 80, "back": 0, "signals": [16351261, 16765440]},
+    {"name": "C2-in", "a": [-88, 65, -8, 0], "b": [-68, 65, 0, 0], "speed": 80, "back": 0, "signals": [13148160, 16765440]},
+    {"name": "C2-x", "a": [-68, 65, 0, 0], "b": [-48, 65, 4, 0], "speed": 80, "back": 0, "signals": [13148160, 16765440]},
+    {"name": "C2", "a": [-48, 65, 4, 0], "b": [48, 65, 4, 0], "speed": 80, "back": 80, "signal": 13148160, "platform": true, "turnBack": true},
+    {"name": "C2-out", "a": [-48, 65, 4, 4], "b": [-88, 65, 8, 4], "speed": 80, "back": 0, "signal": 13148160},
+    {"name": "sink--88", "a": [-88, 65, 8, 4], "b": [-120, 65, 8, 4], "speed": 80, "back": 0},
+    {"name": "sink--120", "a": [-120, 65, 8, 4], "b": [-152, 65, 8, 4], "speed": 80, "back": 0},
+    {"name": "sink--152", "a": [-152, 65, 8, 4], "b": [-184, 65, 8, 4], "speed": 80, "back": 0},
+    {"name": "sink--184", "a": [-184, 65, 8, 4], "b": [-216, 65, 8, 4], "speed": 80, "back": 0},
+    {"name": "sink--216", "a": [-216, 65, 8, 4], "b": [-248, 65, 8, 4], "speed": 80, "back": 0},
+    {"name": "sink--248", "a": [-248, 65, 8, 4], "b": [-280, 65, 8, 4], "speed": 80, "back": 0},
+    {"name": "sink--280", "a": [-280, 65, 8, 4], "b": [-312, 65, 8, 4], "speed": 80, "back": 0},
+    {"name": "sink--312", "a": [-312, 65, 8, 4], "b": [-344, 65, 8, 4], "speed": 80, "back": 0},
+    {"name": "sink--344", "a": [-344, 65, 8, 4], "b": [-376, 65, 8, 4], "speed": 80, "back": 0},
+    {"name": "sink--376", "a": [-376, 65, 8, 4], "b": [-408, 65, 8, 4], "speed": 80, "back": 0},
+    {"name": "sink--408", "a": [-408, 65, 8, 4], "b": [-440, 65, 8, 4], "speed": 80, "back": 0},
+    {"name": "sink--440", "a": [-440, 65, 8, 4], "b": [-472, 65, 8, 4], "speed": 80, "back": 0},
+    {"name": "sink--472", "a": [-472, 65, 8, 4], "b": [-504, 65, 8, 4], "speed": 80, "back": 0},
+    {"name": "sink--504", "a": [-504, 65, 8, 4], "b": [-536, 65, 8, 4], "speed": 80, "back": 0},
+    {"name": "sink--536", "a": [-536, 65, 8, 4], "b": [-568, 65, 8, 4], "speed": 80, "back": 0},
+    {"name": "sink--568", "a": [-568, 65, 8, 4], "b": [-600, 65, 8, 4], "speed": 80, "back": 0},
+    {"name": "sink--600", "a": [-600, 65, 8, 4], "b": [-632, 65, 8, 4], "speed": 80, "back": 0},
+    {"name": "sink--632", "a": [-632, 65, 8, 4], "b": [-664, 65, 8, 4], "speed": 80, "back": 0},
+    {"name": "sink--664", "a": [-664, 65, 8, 4], "b": [-696, 65, 8, 4], "speed": 80, "back": 0},
+    {"name": "sink--696", "a": [-696, 65, 8, 4], "b": [-728, 65, 8, 4], "speed": 80, "back": 0},
+    {"name": "sink-ret", "a": [-728, 65, 8, 4], "b": [-824, 65, 8, 4], "speed": 80, "back": 0, "platform": true},
+    {"name": "sink-fan0", "a": [-824, 65, 8, 4], "b": [-952, 65, 24, 4], "speed": 80, "back": 0},
+    {"name": "sink-back0--952", "a": [-952, 65, 24, 4], "b": [-984, 65, 24, 4], "speed": 80, "back": 0},
+    {"name": "loop0-1", "a": [-984, 65, 24, 4], "b": [-1000, 65, 8, 6], "speed": 40, "back": 0},
+    {"name": "loop0-2", "a": [-1000, 65, 8, 6], "b": [-984, 65, -8, 0], "speed": 40, "back": 0},
+    {"name": "yard0", "a": [-984, 65, -8, 0], "b": [-952, 65, -8, 0], "speed": 80, "back": 0},
+    {"name": "siding0", "a": [-952, 65, -8, 0], "b": [-832, 65, -8, 0], "speed": 40, "back": 0, "siding": true},
+    {"name": "feed0--832", "a": [-832, 65, -8, 0], "b": [-800, 65, -8, 0], "speed": 80, "back": 0},
+    {"name": "feed0--800", "a": [-800, 65, -8, 0], "b": [-792, 65, -8, 0], "speed": 80, "back": 0},
+    {"name": "join0", "a": [-792, 65, -8, 0], "b": [-728, 65, -8, 0], "speed": 80, "back": 0},
+    {"name": "sink-fan1", "a": [-824, 65, 8, 4], "b": [-952, 65, 72, 4], "speed": 80, "back": 0},
+    {"name": "sink-back1--952", "a": [-952, 65, 72, 4], "b": [-984, 65, 72, 4], "speed": 80, "back": 0},
+    {"name": "loop1-1", "a": [-984, 65, 72, 4], "b": [-1032, 65, 24, 6], "speed": 40, "back": 0},
+    {"name": "loop1-2", "a": [-1032, 65, 24, 6], "b": [-984, 65, -24, 0], "speed": 40, "back": 0},
+    {"name": "yard1", "a": [-984, 65, -24, 0], "b": [-952, 65, -24, 0], "speed": 80, "back": 0},
+    {"name": "siding1", "a": [-952, 65, -24, 0], "b": [-832, 65, -24, 0], "speed": 40, "back": 0, "siding": true},
+    {"name": "feed1--832", "a": [-832, 65, -24, 0], "b": [-800, 65, -24, 0], "speed": 80, "back": 0},
+    {"name": "feed1--800", "a": [-800, 65, -24, 0], "b": [-792, 65, -24, 0], "speed": 80, "back": 0},
+    {"name": "join1", "a": [-792, 65, -24, 0], "b": [-728, 65, -8, 0], "speed": 80, "back": 0},
+    {"name": "sink-fan2", "a": [-824, 65, 8, 4], "b": [-952, 65, 120, 4], "speed": 80, "back": 0},
+    {"name": "sink-back2--952", "a": [-952, 65, 120, 4], "b": [-984, 65, 120, 4], "speed": 80, "back": 0},
+    {"name": "loop2-1", "a": [-984, 65, 120, 4], "b": [-1064, 65, 40, 6], "speed": 40, "back": 0},
+    {"name": "loop2-2", "a": [-1064, 65, 40, 6], "b": [-984, 65, -40, 0], "speed": 40, "back": 0},
+    {"name": "yard2", "a": [-984, 65, -40, 0], "b": [-952, 65, -40, 0], "speed": 80, "back": 0},
+    {"name": "siding2", "a": [-952, 65, -40, 0], "b": [-832, 65, -40, 0], "speed": 40, "back": 0, "siding": true},
+    {"name": "feed2--832", "a": [-832, 65, -40, 0], "b": [-800, 65, -40, 0], "speed": 80, "back": 0},
+    {"name": "feed2--800", "a": [-800, 65, -40, 0], "b": [-792, 65, -40, 0], "speed": 80, "back": 0},
+    {"name": "join2", "a": [-792, 65, -40, 0], "b": [-728, 65, -8, 0], "speed": 80, "back": 0},
+    {"name": "sink-fan3", "a": [-824, 65, 8, 4], "b": [-952, 65, 168, 4], "speed": 80, "back": 0},
+    {"name": "sink-back3--952", "a": [-952, 65, 168, 4], "b": [-984, 65, 168, 4], "speed": 80, "back": 0},
+    {"name": "loop3-1", "a": [-984, 65, 168, 4], "b": [-1096, 65, 56, 6], "speed": 40, "back": 0},
+    {"name": "loop3-2", "a": [-1096, 65, 56, 6], "b": [-984, 65, -56, 0], "speed": 40, "back": 0},
+    {"name": "yard3", "a": [-984, 65, -56, 0], "b": [-952, 65, -56, 0], "speed": 80, "back": 0},
+    {"name": "siding3", "a": [-952, 65, -56, 0], "b": [-832, 65, -56, 0], "speed": 40, "back": 0, "siding": true},
+    {"name": "feed3--832", "a": [-832, 65, -56, 0], "b": [-800, 65, -56, 0], "speed": 80, "back": 0},
+    {"name": "feed3--800", "a": [-800, 65, -56, 0], "b": [-792, 65, -56, 0], "speed": 80, "back": 0},
+    {"name": "join3", "a": [-792, 65, -56, 0], "b": [-728, 65, -8, 0], "speed": 80, "back": 0}
+  ],
+  "gates": {
+    "sinkPrefix": "sink"
+  },
+  "places": [
+    {
+      "name": "C1",
+      "entry": "C1-in",
+      "exit": "C1-out",
+      "reversal": "C1",
+      "rails": [
+        "C1",
+        "C1-in",
+        "C1-out",
+        "C1-x",
+        "C2-in",
+        "C2-x"
+      ],
+      "preEntry": [
+        "app-120"
+      ]
+    },
+    {
+      "name": "C2",
+      "entry": "C2-in",
+      "exit": "C2-out",
+      "reversal": "C2",
+      "rails": [
+        "C1-out",
+        "C1-x",
+        "C2",
+        "C2-in",
+        "C2-out",
+        "C2-x"
+      ],
+      "preEntry": [
+        "app-120"
+      ]
+    }
+  ],
+  "stations": [
+    {
+      "id": 1301,
+      "name": "Bench Island",
+      "bounds": [
+        -49,
+        -5,
+        49,
+        5
+      ],
+      "platforms": [
+        "C1",
+        "C2"
+      ]
+    },
+    {
+      "id": 1302,
+      "name": "Bench Return",
+      "bounds": [
+        -825,
+        7,
+        -727,
+        9
+      ],
+      "platforms": [
+        "sink-ret"
+      ]
+    }
+  ],
+  "platforms": [
+    {
+      "rail": "C1",
+      "stationId": 1301,
+      "dwellMs": 10000
+    },
+    {
+      "rail": "C2",
+      "stationId": 1301,
+      "dwellMs": 10000
+    },
+    {
+      "rail": "sink-ret",
+      "stationId": 1302,
+      "dwellMs": 10000
+    }
+  ],
+  "depots": [
+    {
+      "id": 2301,
+      "name": "Bench Source 1",
+      "bounds": [
+        -953,
+        -9,
+        -831,
+        -7
+      ],
+      "siding": "siding0",
+      "routeIds": [
+        3301
+      ],
+      "realTimeDepartures": [],
+      "place": "C1"
+    },
+    {
+      "id": 2302,
+      "name": "Bench Source 2",
+      "bounds": [
+        -953,
+        -25,
+        -831,
+        -23
+      ],
+      "siding": "siding1",
+      "routeIds": [
+        3302
+      ],
+      "realTimeDepartures": [],
+      "place": "C2"
+    },
+    {
+      "id": 2303,
+      "name": "Bench Source 3",
+      "bounds": [
+        -953,
+        -41,
+        -831,
+        -39
+      ],
+      "siding": "siding2",
+      "routeIds": [
+        3301
+      ],
+      "realTimeDepartures": [],
+      "place": "C1"
+    },
+    {
+      "id": 2304,
+      "name": "Bench Source 4",
+      "bounds": [
+        -953,
+        -57,
+        -831,
+        -55
+      ],
+      "siding": "siding3",
+      "routeIds": [
+        3302
+      ],
+      "realTimeDepartures": [],
+      "place": "C2"
+    }
+  ],
+  "routes": [
+    {
+      "id": 3301,
+      "name": "Bench C1",
+      "colour": 16351261,
+      "platforms": [
+        "C1",
+        "sink-ret"
+      ]
+    },
+    {
+      "id": 3302,
+      "name": "Bench C2",
+      "colour": 13148160,
+      "platforms": [
+        "C2",
+        "sink-ret"
+      ]
+    }
+  ],
+  "timing": {
+    "warmupMs": 300000,
+    "windowMs": 300000,
+    "fleetSpare": 4
+  },
+  "points": [
+    {
+      "id": "uniform-2",
+      "turnsPerMin": 2
+    },
+    {
+      "id": "uniform-3",
+      "turnsPerMin": 3
+    },
+    {
+      "id": "uniform-4",
+      "turnsPerMin": 4
+    },
+    {
+      "id": "uniform-5",
+      "turnsPerMin": 5
+    },
+    {
+      "id": "uniform-6",
+      "turnsPerMin": 6
+    }
+  ]
+}

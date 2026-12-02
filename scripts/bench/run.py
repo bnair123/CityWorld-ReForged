@@ -14,11 +14,14 @@ import time
 import uuid
 import zipfile
 
+from topology import FixtureError, check
+
 ROOT = Path(__file__).resolve().parents[2]
 FIXTURES = Path(__file__).with_name("fixtures")
 REPORT = "cityworld-mtr-bench.json"
 MTR_JAR = "MTR-neoforge-4.1.0-beta.2+1.21.1.jar"
 SAMPLE_TICKS = 5
+PILOT_S, LEAD_S, DRAIN_S = 360, 45, 60
 GAME_PORT, WEB_PORT = 25621, 8891
 
 
@@ -56,6 +59,8 @@ def parse():
     parser.add_argument("--timeout", type=int, help="server deadline in seconds")
     parser.add_argument("--accept-eula", action="store_true", help="write eula=true in this run only")
     parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument("--port-offset", type=int, default=0,
+                        help="add this to the game and MTR ports, so several benches can run side by side")
     return parser.parse_args()
 
 
@@ -87,6 +92,18 @@ def selected_fixture(args):
             raise ValueError("fleet spare must be from 2 through 100")
         spec["timing"]["fleetSpare"] = args.fleet_spare
     return spec
+
+
+def estimate(spec, findings):
+    """Wall time from the bench's schedule (MtrBench.sweep), with duty guessed from the modelled path plus calls."""
+    calls = max(len(route["platforms"]) for route in spec["routes"])
+    duty = max(item["dutyS"] for item in findings) + 10 * calls + 20
+    timing = spec["timing"]
+    warmup = max(300, timing["warmupMs"] / 1000, 2 * duty)
+    window = max(300, timing["windowMs"] / 1000)
+    point = LEAD_S + 40 + warmup + 2 * window + duty + DRAIN_S
+    pilot = len(spec["depots"]) * PILOT_S
+    return pilot, point, pilot + len(spec["points"]) * point
 
 
 def check_port(port):
@@ -172,9 +189,18 @@ def archive(run):
 
 
 def main():
+    global GAME_PORT, WEB_PORT
     args = parse()
+    if not 0 <= args.port_offset <= 50:
+        raise ValueError("--port-offset must be 0-50")
+    GAME_PORT, WEB_PORT = GAME_PORT + args.port_offset, WEB_PORT + args.port_offset
     spec = selected_fixture(args)
     version, argfile, jars, java = inputs(args)
+    findings = check(spec)
+    for finding in findings:
+        print(f"Check: {finding['text']}")
+    pilot, point, total = estimate(spec, findings)
+    print(f"Estimated wall time ~{total / 3600:.1f} h: pilot {pilot / 60:.0f} min, then ~{point / 60:.0f} min a point")
     timeout = args.timeout if args.timeout is not None else 3600 + len(spec["points"]) * 3600
     if timeout <= 0:
         raise ValueError("timeout must be positive")
@@ -239,6 +265,6 @@ def main():
 if __name__ == "__main__":
     try:
         raise SystemExit(main())
-    except (OSError, ValueError, KeyError) as error:
+    except (OSError, ValueError, KeyError, FixtureError) as error:
         raise SystemExit(f"bench: {error}") from error
 

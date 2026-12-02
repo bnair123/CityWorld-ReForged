@@ -6,6 +6,7 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import me.daddychurchill.CityWorld.CityWorldMod;
+import me.daddychurchill.CityWorld.integration.mtr.MtrFastPath;
 import me.daddychurchill.CityWorld.integration.mtr.MtrRails;
 import me.daddychurchill.CityWorld.integration.mtr.MtrStations.BenchBridge;
 import net.minecraft.server.MinecraftServer;
@@ -23,21 +24,28 @@ import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.UUID;
 
 /** Driver for a marked, fresh flat world. All MTR writes use its existing message queue. */
 public final class MtrBench {
     private static final long DAY = 86_400_000, LEAD = 45_000, PILOT_INTERVAL = 360_000;
-    private static final String DIMENSION = "minecraft:overworld";
+    /** MTR's simulator (and telemetry) id for the overworld: a slash where the resource location has a colon. */
+    private static final String DIMENSION = "minecraft/overworld";
 
     private final JsonObject report = new JsonObject();
     private final Map<String, MtrRails.Rail> rails = new LinkedHashMap<>();
     private final Map<Edge, String> railNames = new HashMap<>();
+    /** Each rail's signal colours: a fixture rail may sit in several blocks (a crossing node's and its pocket's). */
+    private final Map<String, Set<Integer>> colours = new HashMap<>();
+    /** Where trains turn: the legacy gates' one place, or a layout fixture's "places" (pockets, centre tracks, a loop). */
+    private final Map<String, Place> places = new LinkedHashMap<>();
     private final Map<String, JsonObject> platforms = new HashMap<>();
     private final List<Source> sources = new ArrayList<>();
     private final JsonArray results = new JsonArray();
@@ -60,12 +68,19 @@ public final class MtrBench {
         }
     }
 
+    /**
+     * Where a train turns: it enters on {@code entry}, reverses on {@code reversal} (null: a loop, no reversal) and has
+     * turned once its tail is past the end of {@code exit}. The legacy gates' exit rail runs against its travel.
+     */
+    private record Place(String name, String entry, String reversal, String exit, boolean exitForward) {}
+
     private static final class Source {
         final JsonObject spec;
         final long id, sidingId;
         final String name, siding;
         final List<String> calls;
         Object liveSiding;
+        Place place;
         double entry, reverse, exit;
         long feederMs, dutyMs;
 
@@ -178,17 +193,57 @@ public final class MtrBench {
             String name = string(spec, "name");
             var a = node(spec.getAsJsonArray("a"));
             var b = node(spec.getAsJsonArray("b"));
+            Set<Integer> blocks = new TreeSet<>();
+            if (spec.has("signal"))
+                blocks.add(integer(spec, "signal"));
+            if (spec.has("signals"))
+                spec.getAsJsonArray("signals").forEach(colour -> blocks.add(colour.getAsInt()));
+            require(blocks.stream().allMatch(colour -> colour > 0 && colour <= 0xFFFFFF), "invalid signal colour on " + name);
             var rail = new MtrRails.Rail(a, a.dir(), b, b.dir(), flag(spec, "platform"), flag(spec, "siding"),
                     integer(spec, "speed"), integer(spec, "back"), flag(spec, "turnBack"), false,
-                    spec.has("signal") ? integer(spec, "signal") : 0);
+                    blocks.isEmpty() ? 0 : blocks.iterator().next());
+            colours.put(name, Set.copyOf(blocks));
             Edge edge = new Edge(position(a), position(b));
             require(!edge.from.equals(edge.to) && a.dir() >= 0 && a.dir() < 8 && b.dir() >= 0 && b.dir() < 8
                     && rail.speed() >= 0 && rail.back() >= 0 && rail.speed() + rail.back() > 0, "invalid rail " + name);
             require(rails.putIfAbsent(name, rail) == null && railNames.putIfAbsent(edge, name) == null
                     && railNames.putIfAbsent(edge.reverse(), name) == null, "duplicate rail " + name);
         }
-        for (String name : List.of("entry", "reversal", "exit"))
-            require(rails.containsKey(gate(name)), "unknown gate " + name);
+        if (!fixture.has("places")) {
+            for (String name : List.of("entry", "reversal", "exit"))
+                require(rails.containsKey(gate(name)), "unknown gate " + name);
+            places.put("", new Place("", gate("entry"), gate("reversal"), gate("exit"), false));
+            return;
+        }
+        for (var el : fixture.getAsJsonArray("places")) {
+            JsonObject spec = el.getAsJsonObject();
+            String reversal = spec.has("reversal") ? string(spec, "reversal") : null;
+            Place place = new Place(string(spec, "name"), string(spec, "entry"), reversal, string(spec, "exit"), true);
+            require(!place.name().isEmpty() && places.putIfAbsent(place.name(), place) == null, "duplicate place " + place.name());
+            for (String rail : java.util.Arrays.asList(place.entry(), place.reversal(), place.exit()))
+                require(rail == null || rails.containsKey(rail), "unknown rail in place " + place.name());
+            require(reversal == null || rails.get(reversal).turnBack(), "reversal rail of " + place.name() + " cannot turn back");
+        }
+        require(!places.isEmpty() && places.values().stream().map(Place::entry).distinct().count() == places.size(),
+                "no places, or places sharing an entry rail");
+    }
+
+    /** The rail as MTR's update takes it, in every one of its blocks. */
+    private JsonObject railJson(String name) {
+        JsonObject json = rails.get(name).json();
+        JsonArray list = new JsonArray();
+        colours.get(name).forEach(list::add);
+        json.add("signalColors", list);
+        return json;
+    }
+
+    private JsonObject signalJson(String name) {
+        JsonObject json = rails.get(name).signalJson();
+        JsonArray list = new JsonArray();
+        colours.get(name).forEach(list::add);
+        json.add("signalColorsAdd", list);
+        json.add("signalColorsRemove", new JsonArray());
+        return json;
     }
 
     private void publishRails() throws Exception {
@@ -200,10 +255,10 @@ public final class MtrBench {
         report.addProperty("status", "publishing");
         write();
         JsonArray track = new JsonArray(), signals = new JsonArray();
-        for (MtrRails.Rail rail : rails.values()) {
-            track.add(rail.json());
-            if (rail.signal() != 0)
-                signals.add(rail.signalJson());
+        for (String name : rails.keySet()) {
+            track.add(railJson(name));
+            if (!colours.get(name).isEmpty())
+                signals.add(signalJson(name));
         }
         update(request("rails", track), ignored ->
                 update(request("signalModifications", signals), acknowledged -> {
@@ -226,7 +281,8 @@ public final class MtrBench {
                     && view.call(actual, "isSiding").equals(rail.siding())
                     && view.call(actual, "canTurnBack").equals(rail.turnBack()), "rail flags or speeds changed for " + name);
             Set<?> colours = (Set<?>) view.call(actual, "getSignalColors");
-            require(colours.equals(rail.signal() == 0 ? Set.of() : Set.of(rail.signal())), "signal group changed for " + name);
+            require(colours.size() == this.colours.get(name).size() && colours.containsAll(this.colours.get(name)),
+                    "signal group changed for " + name);
             double length = view.number(view.get(actual, "railMath"), "getLength").doubleValue();
             require(Double.isFinite(length) && length > 0, "invalid MTR arc length for " + name);
             lengths.addProperty(name, length);
@@ -304,12 +360,43 @@ public final class MtrBench {
             resolved.addProperty(siding, sidingId);
         }
         require(!sources.isEmpty(), "no source depots");
+        steer(calls);
         report.add("savedRailIds", resolved);
         JsonObject request = request("routes", routeUpdates);
         request.add("depots", depotUpdates);
         request.add("platforms", platformUpdates);
         request.add("sidings", sidingUpdates);
         update(request, ignored -> install(pilot()));
+    }
+
+    /**
+     * A route's "avoid" rails cost its hops an hour each in CityWorld's depot path search (MtrFastPath), as the twin
+     * pockets' design steers each service to its pocket. A fixture without "avoid" sets none: steering stays empty.
+     */
+    private void steer(Map<Long, List<String>> calls) {
+        Map<Long, Set<String>> rules = new HashMap<>();
+        JsonObject record = new JsonObject();
+        for (var el : fixture.getAsJsonArray("routes")) {
+            JsonObject spec = el.getAsJsonObject();
+            if (!spec.has("avoid"))
+                continue;
+            Set<String> keys = new HashSet<>();
+            for (String name : strings(spec.getAsJsonArray("avoid"))) {
+                MtrRails.Rail rail = rails.get(name);
+                require(rail != null, "unknown avoided rail " + name);
+                keys.add(MtrFastPath.steerKey(rail.a().x(), rail.a().y(), rail.a().z(), rail.b().x(), rail.b().y(),
+                        rail.b().z()));
+            }
+            for (String platform : calls.get(number(spec, "id"))) {
+                require(rules.putIfAbsent(number(platforms.get(platform), "id"), keys) == null,
+                        "platform " + platform + " is steered by two routes");
+                record.add(platform, spec.getAsJsonArray("avoid").deepCopy());
+            }
+        }
+        require(rules.isEmpty() || MtrFastPath.on(), "steering needs CityWorld's depot path search (cityworld.mtrFastPath)");
+        MtrFastPath.steer(rules);
+        if (!rules.isEmpty())
+            report.add("steering", record);
     }
 
     private Object verifyOwner(String type, long rail, long expected) throws Exception {
@@ -453,6 +540,8 @@ public final class MtrBench {
                 }
                 data.add("effectiveDepartures", realized);
                 ledger.forEach((time, slot) -> slot.json.addProperty("effective", actual.contains(time)));
+                if (fixture.has("places"))
+                    ledger.values().forEach(slot -> slot.json.addProperty("place", source.place.name()));
             }
             trial.json.addProperty("installedMs", now());
             trial.json.addProperty("installedTick", server.getTickCount());
@@ -468,7 +557,9 @@ public final class MtrBench {
         List<String> calls = new ArrayList<>();
         Map<Long, String> platformNames = new HashMap<>();
         platforms.forEach((name, json) -> platformNames.put(number(json, "id"), name));
-        int entryIndex = -1, reversalIndex = -1, exitIndex = -1;
+        List<String> names = new ArrayList<>();
+        List<Boolean> directions = new ArrayList<>();
+        List<double[]> distances = new ArrayList<>();
         for (String leg : List.of("pathSidingToMainRoute", "pathMainRoute", "pathMainRouteToSiding")) {
             List<?> segments = BenchView.list(view.get(source.liveSiding, leg));
             require(!segments.isEmpty(), "missing generated " + leg + " for " + source.name);
@@ -478,39 +569,22 @@ public final class MtrBench {
                         view.position(view.get(segment, "endPosition")));
                 String name = railNames.get(edge);
                 require(name != null, "generated path contains unfamiliar rail " + edge);
-                int index = edges.size();
                 double start = view.number(segment, "getStartDistance").doubleValue();
                 double end = view.number(segment, "getEndDistance").doubleValue();
                 require(Double.isFinite(start) && Double.isFinite(end) && end > start, "invalid distance on " + name);
-                if (index > 0) {
-                    Edge previous = edges.getLast();
-                    require(previous.to.equals(edge.from), "disconnected generated path at " + name);
-                    if (previous.reverse().equals(edge)) {
-                        require(reversalIndex < 0 && name.equals(gate("reversal")) && forward(name, previous),
-                                "unexpected reversal on " + name);
-                        reversalIndex = index;
-                        source.reverse = start;
-                    }
-                }
+                if (!edges.isEmpty())
+                    require(edges.getLast().to.equals(edge.from), "disconnected generated path at " + name);
                 boolean forward = forward(name, edge);
                 int speed = forward ? rails.get(name).speed() : rails.get(name).back();
                 require(speed > 0 && speed == view.number(segment, "getSpeedLimitKilometersPerHour").intValue(),
                         "wrong path speed on " + name);
-                if (name.equals(gate("entry"))) {
-                    require(entryIndex < 0 && forward, "wrong entry direction or repeated entry");
-                    entryIndex = index;
-                    source.entry = start;
-                }
-                if (name.equals(gate("exit"))) {
-                    require(exitIndex < 0 && !forward, "wrong exit direction or repeated exit");
-                    exitIndex = index;
-                    source.exit = end;
-                }
                 long dwell = view.number(segment, "getDwellTime").longValue();
                 String platform = platformNames.get(view.number(segment, "getSavedRailBaseId").longValue());
                 if (platform != null && dwell > 0) {
                     require(dwell == number(platforms.get(platform), "dwellTime"), "wrong dwell on " + platform);
-                    calls.add(platform);
+                    // a turn-back platform may carry its dwell on both sides of the reversal: one call
+                    if (calls.isEmpty() || !calls.getLast().equals(platform) || !names.getLast().equals(name))
+                        calls.add(platform);
                 }
                 JsonObject resolved = new JsonObject();
                 resolved.addProperty("rail", name);
@@ -521,12 +595,47 @@ public final class MtrBench {
                 resolved.addProperty("dwellMs", dwell);
                 path.add(resolved);
                 edges.add(edge);
+                names.add(name);
+                directions.add(forward);
+                distances.add(new double[] { start, end });
             }
         }
-        require(source.siding.equals(railNames.get(edges.getFirst()))
-                && source.siding.equals(railNames.get(edges.getLast())), "path does not leave and return to " + source.siding);
+        require(source.siding.equals(names.getFirst()) && source.siding.equals(names.getLast()),
+                "path does not leave and return to " + source.siding);
         require(calls.equals(source.calls), "wrong path platforms for " + source.name + ": " + calls);
-        require(entryIndex >= 0 && entryIndex < reversalIndex && reversalIndex < exitIndex, "missing pocket movement for " + source.name);
+        // the place this path turns at: the one whose entry rail it runs (MTR chose it; the report shows the split)
+        List<Place> entered = places.values().stream().filter(place -> names.contains(place.entry())).toList();
+        require(entered.size() == 1, "path of " + source.name + " enters " + entered.size() + " turn places");
+        Place place = entered.getFirst();
+        source.place = place;
+        int entryIndex = -1, reversalIndex = -1, exitIndex = -1;
+        for (int index = 0; index < names.size(); index++) {
+            String name = names.get(index);
+            boolean forward = directions.get(index);
+            if (index > 0 && edges.get(index - 1).reverse().equals(edges.get(index))) {
+                require(reversalIndex < 0 && name.equals(place.reversal()) && directions.get(index - 1),
+                        "unexpected reversal on " + name);
+                reversalIndex = index;
+                source.reverse = distances.get(index)[0];
+            }
+            if (name.equals(place.entry())) {
+                require(entryIndex < 0 && forward, "wrong entry direction or repeated entry");
+                entryIndex = index;
+                source.entry = distances.get(index)[0];
+            }
+            if (name.equals(place.exit())) {
+                require(exitIndex < 0 && forward == place.exitForward(), "wrong exit direction or repeated exit");
+                exitIndex = index;
+                source.exit = distances.get(index)[1];
+            }
+        }
+        require(entryIndex >= 0 && (place.reversal() == null ? reversalIndex < 0 && entryIndex < exitIndex
+                : entryIndex < reversalIndex && reversalIndex < exitIndex), "missing pocket movement for " + source.name);
+        if (fixture.has("places")) {
+            data.addProperty("place", place.name());
+            if (source.spec.has("place"))
+                data.addProperty("expectedPlace", string(source.spec, "place"));
+        }
         data.add("path", path);
         data.add("vehicleCars", siding.getAsJsonArray("vehicleCars"));
         require(!siding.getAsJsonArray("vehicleCars").isEmpty(), "missing Local consist");
@@ -556,8 +665,13 @@ public final class MtrBench {
             }
             for (Slot slot : ledger.values()) {
                 if (slot.vehicle != null && !slot.json.has("returnMs") && !slot.json.has("vanishedMs")) {
-                    if (!vehicles.containsValue(slot.vehicle))
-                        slot.json.addProperty("vanishedMs", time);
+                    if (!vehicles.containsValue(slot.vehicle)) {
+                        // a short depot path can end the duty between two samples: MTR removes the train before it
+                        // is ever seen off its route. Once its rear has cleared the turn place, that is a return.
+                        if (slot.json.has("rearClearMs"))
+                            slot.json.addProperty("returnedUnseen", true);
+                        slot.json.addProperty(slot.json.has("rearClearMs") ? "returnMs" : "vanishedMs", time);
+                    }
                     else if (!(Boolean) view.call(slot.vehicle, "getIsOnRoute"))
                         slot.json.addProperty("returnMs", time);
                 }
@@ -594,7 +708,8 @@ public final class MtrBench {
             require(slot.vehicle == vehicle && !tracked.has("returnMs"), "multiple trains for one fixture departure");
         }
         double progress = ((Number) view.get(vehicle, "railProgress")).doubleValue();
-        if (trial.pilot && rails.get(gate("reversal")).platform()) {
+        String reversal = source.place.reversal();
+        if (trial.pilot && reversal != null && rails.get(reversal).platform()) {
             double speed = ((Number) view.get(vehicle, "speed")).doubleValue();
             if (!tracked.has("terminalDwellStartMs") && speed == 0 && Math.abs(progress - source.reverse) <= 1.5)
                 tracked.addProperty("terminalDwellStartMs", time);
@@ -606,7 +721,7 @@ public final class MtrBench {
         if (slot.reversed != reversed) {
             slot.reversed = reversed;
             tracked.addProperty("reversals", ++slot.reversals);
-            if (progress >= source.reverse && progress < source.exit && !tracked.has("reverseMs"))
+            if (reversal != null && progress >= source.reverse && progress < source.exit && !tracked.has("reverseMs"))
                 tracked.addProperty("reverseMs", time);
         }
         if (progress >= source.exit && !tracked.has("exitMs"))
@@ -619,8 +734,11 @@ public final class MtrBench {
         long previousReturn = Long.MIN_VALUE;
         for (Source source : sources) {
             JsonObject slot = trial.slots.get(source).values().iterator().next().json;
-            require(slot.has("launchMs") && slot.has("entryMs") && slot.has("reverseMs") && slot.has("rearClearMs")
-                    && slot.has("returnMs") && integer(slot, "reversals") == 1, "incomplete pilot cycle for " + source.name);
+            boolean reverses = source.place.reversal() != null;
+            int reversals = slot.has("reversals") ? integer(slot, "reversals") : 0;
+            require(slot.has("launchMs") && slot.has("entryMs") && slot.has("reverseMs") == reverses
+                    && slot.has("rearClearMs") && slot.has("returnMs") && reversals == (reverses ? 1 : 0),
+                    "incomplete pilot cycle for " + source.name);
             long launch = number(slot, "launchMs");
             long returned = number(slot, "returnMs");
             require(launch >= previousReturn && Math.abs(launch - number(slot, "scheduledMs")) <= 1000,

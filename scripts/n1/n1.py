@@ -63,6 +63,7 @@ enable-query=false
 white-list=true
 enforce-whitelist=true
 pause-when-empty-seconds=-1
+max-tick-time=-1
 """
 
 
@@ -493,15 +494,24 @@ def sweep(run, args, steps):
                 # revision (e.g. round 34's) reaches the world only through an explicit build of the area.
                 reader.seek(0, os.SEEK_END)
                 started = time.time_ns() // 1_000_000
-                send(server, f"cityworld trains build {args.build}")
+                at = f"execute positioned {args.build_at[0]} 0 {args.build_at[1]} run " if args.build_at else ""
+                send(server, f"{at}cityworld trains build {args.build}")
                 planned = log_until(re.compile(r"CityWorld: building trains within .*?: (\d+) station\(s\), (\d+) depot\(s\) planned"
-                                               r"|Could not start the build"), args.command_timeout)
+                                               r"|Could not start the build"), args.build_timeout)
                 if not planned.group(1):
                     raise RuntimeError(f"Build command failed. See {console}")
                 print(f"Building trains within {args.build}: {planned.group(1)} stations, {planned.group(2)} depots planned")
-                log_until(re.compile(r"CityWorld: Finished building trains"), args.build_timeout)
+                finished = True
+                try:
+                    log_until(re.compile(r"CityWorld: Finished building trains"), args.build_timeout)
+                except RuntimeError as error:
+                    if not str(error).startswith("Timed out"):
+                        raise
+                    finished = False  # measure what was built; n1-build.json records the shortfall
+                    print(f"Build still waiting after {args.build_timeout} s; continuing (see the build status lines)")
                 (run / "n1-build.json").write_text(json.dumps(dict(
-                    radius=args.build, stations=int(planned.group(1)), depots=int(planned.group(2)),
+                    radius=args.build, at=args.build_at, finished=finished,
+                    stations=int(planned.group(1)), depots=int(planned.group(2)),
                     start_wall_ms=started, end_wall_ms=time.time_ns() // 1_000_000)) + "\n", encoding="utf-8")
                 print(f"Build finished after {(time.time_ns() // 1_000_000 - started) / 60000:.1f} min")
             with (logs / "n1-collector.log").open("x") as output_collect:
@@ -583,6 +593,8 @@ def main():
                              "instead of headway steps")
     parser.add_argument("--timetable-timeout", type=int, default=1500,
                         help="seconds for CityWorld to verify the clock-face plan in MTR")
+    parser.add_argument("--build-at", type=int, nargs=2, metavar=("X", "Z"),
+                        help="centre of the --build square (default: world spawn)")
     parser.add_argument("--stop", action="store_true", help="request graceful shutdown of this run from another shell")
     args = parser.parse_args()
     args.setting = dict(args.setting)
