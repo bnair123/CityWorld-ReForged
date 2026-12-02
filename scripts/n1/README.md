@@ -42,6 +42,19 @@ The save measured **12,809,453,275 bytes (11.93 GiB, 43,297 files)** on 2026-12-
   `cities.transit.capacity.fleetLimit` and `cities.transit.capacity.metroHeadway`. Setup patches the verified
   clone's inline overworld settings in `level.dat` and records its new hash. Later `run` invocations use the
   same `--run-id` without passing `--setting` again.
+- `--timetable-plan PATH` (fresh clone only) runs a clock-face plan from `scripts/mtrnet` (`cli.py timetable`)
+  instead of headway steps. Setup checks that the plan is schema 1 for BypassCity's seed, the overworld and MTR
+  4.1.0-beta.2. It copies the plan to the clone's `data/cityworld_mtr_timetable.json` and sets
+  `cities.transit.timetable.mode=clock_face` the way `--setting` does. The run then waits for readiness and any
+  `--build`, and sends `cityworld trains timetable reload`. It waits up to `--timetable-timeout` seconds (default
+  1500) for `CityWorld: clock-face timetable <sha12> verified` and for a fully allocated
+  `data/cityworld_mtr_timetable_applied.json`. Then it holds one step of `--minutes`. A failed or mismatched apply
+  stops the run. `--headways` cannot be combined with it.
+
+  ```bash
+  bash scripts/n1/run.sh --accept-eula --run-id n1-clockface-200 --build 1500 --minutes 40 \
+    --timetable-plan ~/Documents/CityWorld-mtrnet-data/2026-12-01/plan/timetable-retain-200.json
+  ```
 - NeoForge 1.21.1's save mod-list mismatch check warns about missing mods. Separately, missing block, entity and item identifiers can leave chunks with air, skipped entities or lost items when they load. Missing referenced worldgen registry entries can prevent startup. Missing enabled packs can warn and be skipped if the remaining data still decodes. Required mod dependencies are checked at loader startup. A bare dev server could therefore lose content even if it reaches `Done`. [NeoForge 1.21.1 mismatch check](https://raw.githubusercontent.com/neoforged/NeoForge/1.21.1/src/main/java/net/neoforged/neoforge/common/CommonHooks.java)
 - The omitted jars are rendering, UI, input and client audio mods, plus Distant Horizons' optional LOD service. Its database remains in the clone. Inspection found no required dependency from retained top-level manifests on those omissions. The disabled Arcadia jars stay out. The retained set is a dedicated-server candidate based on static inspection. Dedicated-side mixins, embedded dependencies and mod-specific startup behavior still need the smoke run.
 
@@ -49,7 +62,7 @@ The save measured **12,809,453,275 bytes (11.93 GiB, 43,297 files)** on 2026-12-
 
 - `.n1-clone.json` records the source snapshot and SHA-256 of every installed mod. `server.pid` identifies the active server and is removed after shutdown.
 - `logs/n1-console.log`, `logs/n1-collector.log`, and `logs/n1-gc.log` capture startup, the reset messages, sampling and GC.
-- `n1-steps.jsonl` holds one row per entered point with `headway`, nominal Local `frequency`, `start_wall_ms`, and `end_wall_ms`. The runner waits for Minecraft `Done`, the MTR map to report stations and routes, and the first telemetry file. Each point sends `cityworld trains headway <seconds> reset`. It starts the hold once CityWorld has verified the timetable in MTR and confirmed the full depot clear, and the persisted headway matches. Verify realized frequencies and dispatches in the logs and measurements. A shortened final row after abort is partial.
+- `n1-steps.jsonl` holds one row per entered point with `mode` (`frequency`), `headway`, nominal Local `frequency`, `start_wall_ms`, and `end_wall_ms`. A clock-face run writes one row with `mode` `clock_face`, `plan_sha256`, `plan_name`, `cycle_ms`, `applied` (`already applied` or how many depots changed) and `depots` (each depot's `slots` a day and the `allocated` MTR confirmed). `cli.py sweep --steps` refuses that row until the slot-aware analyzer exists. Use `--whole` for now. The runner waits for Minecraft `Done`, the MTR map to report stations and routes, and the first telemetry file. Each point sends `cityworld trains headway <seconds> reset`. It starts the hold once CityWorld has verified the timetable in MTR and confirmed the full depot clear, and the persisted headway matches. Verify realized frequencies and dispatches in the logs and measurements. A shortened final row after abort is partial.
 - `collector/n1/` contains the MTR web-map snapshots, CityWorld train dumps and `series.jsonl`. The runner also retains `logs/cityworld-mtr-telemetry*.jsonl`, including rotations. Telemetry runs every 10 ticks, about 0.5 seconds at 20 TPS.
 
 This is a stepped production-policy run on one snapshot. CityWorld clears the trains at each point and also changes the IC/ICE and applicable metro schedules. Use fresh clones with `--headways <one value>` to confirm a boundary on independent starts, and evaluate with telemetry and the two analysis windows. The built-in `cityworld trains sweep` heuristic does not determine acceptance.

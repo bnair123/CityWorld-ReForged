@@ -37,11 +37,21 @@ TREES = ("config", "defaultconfigs", "tacz", "resourcepacks")
 DEFAULT_HEADWAYS = (67, 50, 40, 33, 29)
 WORLD_SEED = -8455314940522461491
 CAPACITY = "cities.transit.capacity."
+TIMETABLE_MODE = "cities.transit.timetable.mode"
+TIMETABLE_MODES = ("frequency", "clock_face")
 SETTING_TAGS = {
     CAPACITY + "pocketTurnsPerMinute": (6, ">d"),
     CAPACITY + "fleetLimit": (1, ">b"),
     CAPACITY + "metroHeadway": (3, ">i"),
+    TIMETABLE_MODE: (8, None),
 }
+# The clock-face plan: CityWorld reads cities.transit.timetable.planFile (default below) from the world's data/
+# and writes its application record next to it (MtrTimetablePlan / MtrTimetableRecord).
+TIMETABLE_FILE = "cityworld_mtr_timetable.json"
+TIMETABLE_RECORD = "cityworld_mtr_timetable_applied.json"
+TIMETABLE_KIND = "cityworld-mtr-timetable"
+MTR_VERSION = "4.1.0-beta.2"
+DAY_MS = 86_400_000
 OVERWORLD_SETTINGS = ("Data", "WorldGenSettings", "dimensions", "minecraft:overworld", "generator", "settings")
 SERVER_PROPERTIES = f"""level-name=BypassCity
 level-type=cityworld:city
@@ -75,8 +85,13 @@ def setting(arg):
     try:
         if not sep or key not in SETTING_TAGS:
             raise ValueError("unsupported setting")
-        value = json.loads(value)
         tag, _ = SETTING_TAGS[key]
+        if tag == 8:
+            value = json.loads(value) if value.startswith('"') else value
+            if value not in TIMETABLE_MODES:
+                raise ValueError(f"expected one of {', '.join(TIMETABLE_MODES)}")
+            return key, value
+        value = json.loads(value)
         valid = (type(value) is bool if tag == 1
                  else type(value) is int and 0 <= value <= 2_147_483_647 if tag == 3
                  else type(value) in (int, float) and 0 <= value and math.isfinite(value))
@@ -102,7 +117,11 @@ def patch_settings(raw, settings):
             name = name.encode("ascii")
             return struct.pack(">BH", kind, len(name)) + name + payload
 
-        payload = named(tag, path[-1], struct.pack(fmt, value))
+        if tag == 8:
+            text = value.encode("ascii")
+            payload = named(tag, path[-1], struct.pack(">H", len(text)) + text)
+        else:
+            payload = named(tag, path[-1], struct.pack(fmt, value))
         if path in spans:
             old_tag, start, end = spans[path]
             if old_tag == 10:
@@ -118,6 +137,32 @@ def patch_settings(raw, settings):
             start = end = parent_end - 1  # insert immediately before TAG_End
         raw = raw[:start] + payload + raw[end:]
     return raw
+
+
+def load_plan(name):
+    """A clock-face plan from scripts/mtrnet's timetable export, checked against the BypassCity clone it is for.
+
+    CityWorld validates the plan fully against the live MTR world; this only refuses a plan for another world,
+    MTR version or schema before it is copied.
+    """
+    path = Path(name).resolve()
+    raw = path.read_bytes()
+    if len(raw) > 8 << 20:
+        raise RuntimeError(f"Timetable plan {path} is larger than CityWorld's 8 MiB limit")
+    try:
+        doc = json.loads(raw.decode("utf-8-sig"))
+        world = doc["world"]
+        cycle = doc["cycleMs"]
+        valid = (doc["kind"] == TIMETABLE_KIND and doc["schemaVersion"] == 1
+                 and world["seed"] == str(WORLD_SEED) and world["dimension"] == "minecraft:overworld"
+                 and world["mtrVersion"] == MTR_VERSION and type(cycle) is int and 0 < cycle and DAY_MS % cycle == 0
+                 and type(doc["services"]) is list and doc["services"] and doc.get("platformDwells", []) == [])
+    except (UnicodeDecodeError, ValueError, KeyError, TypeError) as error:
+        raise RuntimeError(f"Timetable plan {path} is not a CityWorld clock-face plan: {error}") from error
+    if not valid:
+        raise RuntimeError(f"Timetable plan {path} is not a schema 1 plan for BypassCity (seed {WORLD_SEED}, "
+                           f"overworld, MTR {MTR_VERSION}) with a cycle dividing the day")
+    return path, raw, doc
 
 
 def snapshot_stamp():
@@ -171,6 +216,12 @@ def setup(run, args):
         print(f"  Build: {ROOT / 'gradlew'} --no-daemon --max-workers=2 build; copy CityWorld jar -> mods/")
     for key, value in args.setting.items():
         print(f"  Clone level.dat: {key}={json.dumps(value)}")
+    plan = None
+    if args.timetable_plan:
+        plan = load_plan(args.timetable_plan)
+        print(f"  Timetable plan: {plan[0]} ({plan[2].get('name', '')}, cycle {plan[2]['cycleMs']} ms, "
+              f"{len(plan[2]['services'])} services, sha256 {hashlib.sha256(plan[1]).hexdigest()}) "
+              f"-> BypassCity/data/{TIMETABLE_FILE}")
     print(f"  Install: {INSTALLER} --installServer -> {run}")
     print(f"  Write server.properties (BypassCity, cityworld:city, offline, 127.0.0.1:{GAME_PORT}, no RCON)")
     print(f"  Set config/mtr.json server.webserverPort={WEB_PORT}; disable Create Track Map")
@@ -215,6 +266,22 @@ def setup(run, args):
     if snapshot_stamp() != stamp or digest(run / "BypassCity/level.dat") != stamp[1]:
         raise RuntimeError("Source save changed during copying. Use a fresh --run-id with Arcadia closed.")
     level_dat = run / "BypassCity/level.dat"
+    timetable = None
+    if plan:
+        data = run / "BypassCity/data"
+        if data.resolve() != data:
+            raise RuntimeError("Clone data/ resolves outside the expected path")
+        for name in (TIMETABLE_FILE, TIMETABLE_RECORD):
+            if (data / name).exists():
+                raise RuntimeError(f"The source save already has data/{name}; clone a save without a timetable")
+        data.mkdir(exist_ok=True)
+        with (data / TIMETABLE_FILE).open("xb") as file:
+            file.write(plan[1])
+        sha = hashlib.sha256(plan[1]).hexdigest()
+        if digest(data / TIMETABLE_FILE) != sha:
+            raise RuntimeError("Copied timetable plan differs from its source")
+        timetable = {"source": str(plan[0]), "sha256": sha, "name": plan[2].get("name", ""),
+                     "cycle_ms": plan[2]["cycleMs"], "services": len(plan[2]["services"])}
     if args.setting:
         if level_dat.resolve() != level_dat:
             raise RuntimeError("Clone level.dat resolves outside the expected path")
@@ -246,6 +313,8 @@ def setup(run, args):
     (run / "eula.txt").write_text("eula=true\n", encoding="ascii")
     manifest = {"world_source": str(WORLD), "level_dat_sha256": digest(level_dat),
                 "source_level_dat_sha256": stamp[1], "settings": args.setting, "neoforge": NEO, "mods": {p.name: digest(p) for p in sorted((run / "mods").glob("*.jar"))}}
+    if timetable:
+        manifest["timetable"] = timetable
     (run / ".n1-clone.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
 
 
@@ -297,6 +366,34 @@ def reset_headway(server, reader, log_until, override, headway, timeout, console
         raise RuntimeError(f"Headway command did not complete a full reset at {headway} s. See {console}")
 
 
+def apply_timetable(server, reader, log_until, record_path, sha, timeout, console):
+    """Ask CityWorld to (re)apply the cloned plan and wait until it reports the plan verified in MTR.
+
+    CityWorld applies a clock_face plan by itself about 20 s after startup; the reload makes the runner's wait start
+    after any --build (whose route updates reapply the plan) and gives a fresh verified or failed line to wait for.
+    """
+    reader.seek(0, os.SEEK_END)
+    send(server, "cityworld trains timetable reload")
+    result = log_until(re.compile(
+        r"CityWorld: clock-face timetable (?P<hash>[0-9a-f]{12}) verified: (?P<depots>\d+) depot\(s\), "
+        r"(?P<slots>\d+) departure\(s\) a day allocated \((?P<how>.*)\)"
+        r"|CityWorld: clock-face timetable(?: not applied| [0-9a-f]{12} failed readback| readback failed| undone"
+        r"|: MTR did not answer)|CityWorld: the clock-face timetable is off|Could not reload the timetable"),
+        timeout)
+    if result.group("hash") != sha[:12]:
+        raise RuntimeError(f"Clock-face plan {sha[:12]} was not verified: {result.group(0).strip()}. See {console}")
+    record = json.loads(record_path.read_text(encoding="utf-8"))
+    depots = [dict(depot_id=d["depotId"], service=d["serviceId"], slots=d["slots"], allocated=d["allocated"])
+              for d in record["depots"]]
+    if (record["state"] != "verified" or record["planSha256"] != sha or len(depots) != int(result.group("depots"))
+            or sum(d["allocated"] for d in depots) != int(result.group("slots"))
+            or any(d["allocated"] != d["slots"] for d in depots)):
+        raise RuntimeError(f"{record_path.name} does not record plan {sha[:12]} fully allocated. See {console}")
+    print(f"Clock-face plan {sha[:12]} verified: {len(depots)} depots, {result.group('slots')} departures a day "
+          f"({result.group('how')})")
+    return dict(applied=result.group("how"), depots=depots)
+
+
 def sweep(run, args, steps):
     world = run / "BypassCity"
     logs = run / "logs"
@@ -305,7 +402,11 @@ def sweep(run, args, steps):
     override = world / "data/cityworld_mtr_headway.txt"
     stop = run / "stop.request"
     pid_file = run / "server.pid"
-    minutes = len(steps) * args.minutes + len(steps) * args.command_timeout / 60 + 2
+    clock_face = not steps
+    count = 1 if clock_face else len(steps)
+    minutes = count * args.minutes + count * args.command_timeout / 60 + 2
+    if clock_face:
+        minutes += args.timetable_timeout / 60
     collect = [sys.executable, "-I", "-u", str(COLLECTOR), "collect", "--api", f"n1={API}",
                "--dump", f"n1={logs / 'cityworld-mtr-trains.txt'}", "--minutes", str(minutes),
                "--every", str(args.every), "--out", str(run / "collector")]
@@ -315,6 +416,9 @@ def sweep(run, args, steps):
     print(f"  Collector: {subprocess.list2cmdline(collect)}")
     for headway, rate in steps:
         print(f"  cityworld trains headway {headway} reset -> Local frequency {rate}, hold {args.minutes:g} min")
+    if clock_face:
+        print(f"  cityworld trains timetable reload -> wait for the cloned plan's 'clock-face timetable <sha12> "
+              f"verified' line and {TIMETABLE_RECORD}, then hold {args.minutes:g} min (one step, no headway command)")
     print(f"  Steps: {run / 'n1-steps.jsonl'}\n  Shutdown: send stop to owned console")
     if args.dry_run:
         return
@@ -322,6 +426,13 @@ def sweep(run, args, steps):
     manifest = json.loads((run / ".n1-clone.json").read_text(encoding="utf-8"))
     settings = manifest.get("settings", {})
     right_sized = any(settings.get(CAPACITY + key) for key in ("fleetLimit", "pocketTurnsPerMinute", "metroHeadway"))
+    timetable = manifest.get("timetable")
+    plan_file = world / "data" / TIMETABLE_FILE
+    record_file = world / "data" / TIMETABLE_RECORD
+    if clock_face != bool(timetable) or (timetable and (
+            settings.get(TIMETABLE_MODE) != "clock_face" or not plan_file.is_file() or record_file.exists()
+            or digest(plan_file) != timetable["sha256"])):
+        raise RuntimeError("The clone's timetable plan, mode or record is not as setup left it. Use a fresh --run-id.")
     safe_world = world.resolve() == world and (world / "level.dat").resolve() == world / "level.dat"
     if (not safe_world or not (world / "mtr/minecraft/overworld/depots").is_dir()
             or digest(world / "level.dat") != manifest["level_dat_sha256"]):
@@ -398,6 +509,24 @@ def sweep(run, args, steps):
                 collector = subprocess.Popen(collect, cwd=run, stdout=output_collect, stderr=subprocess.STDOUT,
                                              creationflags=subprocess.CREATE_NEW_PROCESS_GROUP, env=env)
             with (run / "n1-steps.jsonl").open("x", encoding="utf-8") as step_log:
+                if clock_face:
+                    check()
+                    applied = apply_timetable(server, reader, log_until, record_file, timetable["sha256"],
+                                              args.timetable_timeout, console)
+                    start = time.time_ns() // 1_000_000
+                    print(f"Holding the clock-face plan for {args.minutes:g} min")
+                    deadline = time.monotonic() + args.minutes * 60
+                    try:
+                        while time.monotonic() < deadline:
+                            check()
+                            time.sleep(max(0, min(1, deadline - time.monotonic())))
+                        check()
+                    finally:
+                        step_log.write(json.dumps(dict(
+                            mode="clock_face", plan_sha256=timetable["sha256"], plan_name=timetable["name"],
+                            cycle_ms=timetable["cycle_ms"], headway=None, frequency=None, right_sized=right_sized,
+                            **applied, start_wall_ms=start, end_wall_ms=time.time_ns() // 1_000_000)) + "\n")
+                        step_log.flush()
                 for headway, rate in steps:
                     check()
                     reset_headway(server, reader, log_until, override, headway, args.command_timeout, console)
@@ -410,10 +539,11 @@ def sweep(run, args, steps):
                             time.sleep(max(0, min(1, deadline - time.monotonic())))
                         check()
                     finally:
-                        step_log.write(json.dumps(dict(headway=headway, frequency=rate, right_sized=right_sized,
+                        step_log.write(json.dumps(dict(mode="frequency", headway=headway, frequency=rate,
+                                                       right_sized=right_sized,
                                                        start_wall_ms=start, end_wall_ms=time.time_ns() // 1_000_000)) + "\n")
                         step_log.flush()
-            print("All headway steps finished")
+            print("The clock-face step finished" if clock_face else "All headway steps finished")
         finally:
             try:
                 if collector is not None and collector.poll() is None:
@@ -434,7 +564,8 @@ def main():
     parser.add_argument("--accept-eula", action="store_true", help="accept the Minecraft EULA on first setup")
     parser.add_argument("--run-id", default="n1", help="single directory name under the checkout's ignored run/")
     parser.add_argument("--heap", default="4G", help="server max heap at setup, e.g. 4G")
-    parser.add_argument("--headways", type=int, nargs="+", default=DEFAULT_HEADWAYS)
+    parser.add_argument("--headways", type=int, nargs="+",
+                        help=f"Local headway steps in seconds (default {' '.join(map(str, DEFAULT_HEADWAYS))})")
     parser.add_argument("--minutes", type=float, default=25, help="hold minutes per step")
     parser.add_argument("--startup-timeout", type=int, default=1200, help="seconds to Minecraft Done")
     parser.add_argument("--command-timeout", type=int, default=180, help="seconds for MTR readiness or reset")
@@ -446,6 +577,12 @@ def main():
                         help="first run /cityworld trains build RADIUS round spawn and wait until it finishes, so the jar's "
                              "route revision reaches the headless clone")
     parser.add_argument("--build-timeout", type=int, default=5400, help="seconds for --build to finish")
+    parser.add_argument("--timetable-plan", metavar="PATH",
+                        help="fresh clone only: copy this clock-face plan (scripts/mtrnet timetable) into the clone's "
+                             f"data/{TIMETABLE_FILE}, set {TIMETABLE_MODE}=clock_face, and run one step of --minutes "
+                             "instead of headway steps")
+    parser.add_argument("--timetable-timeout", type=int, default=1500,
+                        help="seconds for CityWorld to verify the clock-face plan in MTR")
     parser.add_argument("--stop", action="store_true", help="request graceful shutdown of this run from another shell")
     args = parser.parse_args()
     args.setting = dict(args.setting)
@@ -453,16 +590,30 @@ def main():
         parser.error("--run-id must be n1 or start with n1- and contain only letters, digits, underscores and hyphens")
     if not re.fullmatch(r"[1-9]\d*G", args.heap):
         parser.error("--heap must be a positive whole number of GiB, e.g. 4G")
-    if not math.isfinite(args.minutes) or min(args.minutes, args.startup_timeout, args.command_timeout, *args.headways) <= 0:
-        parser.error("headways, duration, and timeouts must be positive")
-    steps = [(h, frequency(h)) for h in args.headways]
-    if len({rate for _, rate in steps}) != len(steps):
-        parser.error(f"use headways that map to distinct frequencies, got {steps}")
-
     run = ROOT / "run" / args.run_id
     if run.resolve() != run:
         parser.error(f"run directory must stay inside the checkout: {run}")
-    if args.setting and ((run / ".n1-clone.json").is_file() or args.stop):
+    cloned = (run / ".n1-clone.json").is_file()
+    if args.timetable_plan:
+        if cloned or args.stop:
+            parser.error("--timetable-plan requires a fresh clone and cannot be combined with --stop")
+        if TIMETABLE_MODE in args.setting:
+            parser.error(f"--timetable-plan sets {TIMETABLE_MODE} itself")
+        args.setting[TIMETABLE_MODE] = "clock_face"
+    clock_face = bool(args.timetable_plan or args.setting.get(TIMETABLE_MODE) == "clock_face"
+                      or cloned and json.loads((run / ".n1-clone.json").read_text(encoding="utf-8")).get("timetable"))
+    if args.setting.get(TIMETABLE_MODE) == "clock_face" and not args.timetable_plan:
+        parser.error(f"{TIMETABLE_MODE}=clock_face needs a plan: use --timetable-plan PATH")
+    if clock_face and args.headways:
+        parser.error("a clock-face run has one step of --minutes; drop --headways")
+    headways = [] if clock_face else args.headways or list(DEFAULT_HEADWAYS)
+    if (not math.isfinite(args.minutes)
+            or min(args.minutes, args.startup_timeout, args.command_timeout, args.timetable_timeout, *headways) <= 0):
+        parser.error("headways, duration, and timeouts must be positive")
+    steps = [(h, frequency(h)) for h in headways]
+    if len({rate for _, rate in steps}) != len(steps):
+        parser.error(f"use headways that map to distinct frequencies, got {steps}")
+    if args.setting and (cloned or args.stop):
         parser.error("--setting requires a fresh clone and cannot be combined with --stop")
     if args.stop:
         if args.action != "run" or args.dry_run or not (run / "server.pid").is_file():
