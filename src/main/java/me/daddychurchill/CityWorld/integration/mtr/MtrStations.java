@@ -996,6 +996,7 @@ public final class MtrStations {
         capacityRetry.clear();
         headwayPending.clear();
         capReports.clear();
+        MtrTimetables.reset();
         offered = null;
         offeredFile = null;
     }
@@ -1084,6 +1085,11 @@ public final class MtrStations {
         if (broken || ++ticks % 20 != 0)
             return;
         MinecraftServer server = event.getServer();
+        try {
+            MtrTimetables.tick(server, ticks);
+        } catch (Throwable t) {
+            CityWorldMod.LOGGER.warn("CityWorld: clock-face timetable tick failed: {}", t.toString());
+        }
         if (ticks % 600 == 20 || ticks == 100)
             nearPlayers(server);
         if (ticks % 200 == 140)
@@ -1490,6 +1496,8 @@ public final class MtrStations {
                 continue;
             boolean fast = "HIGH_SPEED".equals(route.has("routeType") ? route.get("routeType").getAsString() : "");
             long id = d.get("id").getAsLong();
+            if (MtrTimetables.managed(id))
+                continue; // its departures are the clock-face timetable's
             if (capacity.enabled() && !limits.containsKey(id))
                 continue;
             int want = limits.getOrDefault(id, fast ? intercity : local);
@@ -1697,6 +1705,16 @@ public final class MtrStations {
                 duty = fleet ? fallbackDuty(depot, runs, platforms, sidings, live.published()) : UNKNOWN_DUTY;
             String number = string(first, "routeNumber");
             String label = string(depot, "name") + " [" + id + "] " + (number.isEmpty() ? string(first, "name") : number);
+            if (MtrTimetables.managed(id)) {
+                // a clock-face depot: its departures are fixed load on the pockets, never trimmed or resent
+                int rate = MtrTimetables.ratePer200(id);
+                if (rate <= 0)
+                    rate = requested;
+                var fixed = new MtrCapacity.Service(id, label + " (clock-face)", fast, rate, rate, duty);
+                fixed.fixed = true;
+                services.add(fixed);
+                continue;
+            }
             var service = new MtrCapacity.Service(id, label, fast, Math.max(requested, want), want, duty);
             if (provisional)
                 provisionalServices.add(id);
@@ -1710,6 +1728,8 @@ public final class MtrStations {
         Map<Long, Integer> result = new HashMap<>();
         List<String> report = new ArrayList<>();
         for (var service : services) {
+            if (service.fixed)
+                continue;
             result.put(service.id, service.applied);
             String basis = provisionalServices.contains(service.id) ? " (provisional duty)" : "";
             if (!service.fleetShortfall.isEmpty())
@@ -2623,6 +2643,7 @@ public final class MtrStations {
                 int numbered = platformOut.size();
                 api.send(api.updateData, server, level, api.newUpdateRequest(request.toString()), updated -> {
                     inFlight.remove(dimension);
+                    MtrTimetables.resent(depotOut);
                     if (needsDuty(capacity)) {
                         for (var entry : pendingDuties.entrySet()) {
                             offered.remove(gaveUpKey(entry.getKey()));
@@ -2868,7 +2889,8 @@ public final class MtrStations {
                     if (fullReset) {
                         for (JsonObject depot : objects(have, "depots"))
                             if (depot.has("id") && ourDepot(depot.get("id").getAsLong()) && depot.has("routeIds")
-                                    && !depot.getAsJsonArray("routeIds").isEmpty())
+                                    && !depot.getAsJsonArray("routeIds").isEmpty()
+                                    && !MtrTimetables.managed(depot.get("id").getAsLong()))
                                 ids.add(depot.get("id").getAsLong());
                     } else {
                         for (var change : changes)
@@ -2895,6 +2917,9 @@ public final class MtrStations {
             headwayPending.remove(level.dimension());
             CityWorldMod.LOGGER.info("CityWorld: headway {} complete at {} s; {} depot(s) cleared",
                     fullReset ? "reset" : "change", headway, ids.size());
+            if (MtrTimetables.anyManaged())
+                CityWorldMod.LOGGER.info("CityWorld: the clock-face timetable's depots kept their timetable and trains "
+                        + "(/cityworld trains timetable)");
         };
         if (ids.isEmpty()) {
             completed.run();
@@ -3590,6 +3615,44 @@ public final class MtrStations {
                 return false;
             }
         return true;
+    }
+
+    // --- for MtrTimetables ---------------------------------------------------------------------------------
+
+    /** MTR is up and CityWorld's ownership list is read (the timetable only touches CityWorld's own depots). */
+    static boolean timetableReady(MinecraftServer server) throws Exception {
+        if (!apiLoaded() || !api.ready())
+            return false;
+        loadOffered(server);
+        return offered != null;
+    }
+
+    static boolean timetableOwned(long depotId) {
+        return offered != null && ourDepot(depotId);
+    }
+
+    /** MTR's listing of a dimension, on its simulator. */
+    static JsonObject timetableList(Object simulator) throws ReflectiveOperationException {
+        return api.list(simulator);
+    }
+
+    /** Take these depots' trains off, on the simulator (no simulation runs between this and the caller's readback). */
+    static void timetableClear(Object simulator, long[] depotIds) throws ReflectiveOperationException {
+        Object request;
+        try {
+            request = api.newDepotIds(depotIds);
+        } catch (ReflectiveOperationException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new ReflectiveOperationException(e);
+        }
+        api.depotOperation(request, "clear", simulator);
+    }
+
+    /** A depots-only update; {@code acknowledged} runs on the server thread once MTR has it. */
+    static void timetableUpdate(MinecraftServer server, ServerLevel level, JsonArray depots,
+            Consumer<Object> acknowledged) throws Exception {
+        sendFrequencies(server, level, depots, acknowledged);
     }
 
     /** The fixture bench uses the same request builders, without the worldgen offer queue. */

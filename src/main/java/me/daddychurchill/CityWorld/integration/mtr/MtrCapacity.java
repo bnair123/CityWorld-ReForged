@@ -76,6 +76,8 @@ final class MtrCapacity {
         String metro = "";
         String fleet = "";
         String fleetShortfall = "";
+        /** Departures set elsewhere (a clock-face timetable): counted on the pockets, never trimmed. */
+        boolean fixed;
 
         Service(long id, String name, boolean fast, int requested, int applied, Duty duty) {
             this.id = id;
@@ -87,7 +89,7 @@ final class MtrCapacity {
         }
 
         void limitFleet() {
-            if (duty.trains() == 0 || duty.seconds() <= 0 && duty.trains() > 0)
+            if (fixed || duty.trains() == 0 || duty.seconds() <= 0 && duty.trains() > 0)
                 return;
             int ceiling = fleetFrequency(duty.seconds(), duty.trains());
             if (duty.trains() < 0)
@@ -131,7 +133,7 @@ final class MtrCapacity {
                     .thenComparingInt(s -> -s.applied)
                     .thenComparingInt(s -> -turnsAt(s, overloaded))
                     .thenComparingLong(s -> s.id);
-            Service next = services.stream().filter(s -> s.applied > 1 && turnsAt(s, overloaded) > 0)
+            Service next = services.stream().filter(s -> !s.fixed && s.applied > 1 && turnsAt(s, overloaded) > 0)
                     .min(order).orElse(null);
             if (next == null)
                 return new PocketLoads(requested, loads);

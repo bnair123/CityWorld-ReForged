@@ -144,6 +144,17 @@ public final class CityWorldCommands {
                         .then(Commands.literal("caps")
                                 .executes(ctx -> say(ctx, me.daddychurchill.CityWorld.integration.mtr.MtrStations
                                         .capacityReport(ctx.getSource().getLevel()))))
+                        // the clock-face timetable (cities.transit.timetable): what is applied, read the plan again, undo it
+                        .then(Commands.literal("timetable")
+                                .executes(ctx -> say(ctx, me.daddychurchill.CityWorld.integration.mtr.MtrTimetables.status()))
+                                .then(Commands.literal("status")
+                                        .executes(ctx -> say(ctx, me.daddychurchill.CityWorld.integration.mtr.MtrTimetables.status())))
+                                .then(Commands.literal("reload")
+                                        .executes(ctx -> say(ctx, me.daddychurchill.CityWorld.integration.mtr.MtrTimetables
+                                                .reload(ctx.getSource().getServer()))))
+                                .then(Commands.literal("off")
+                                        .executes(ctx -> say(ctx, me.daddychurchill.CityWorld.integration.mtr.MtrTimetables
+                                                .off(ctx.getSource().getServer())))))
                         // a headway for every depot now (0: the world's own)
                         .then(Commands.literal("headway")
                                 .executes(ctx -> say(ctx, "Headway: " + (me.daddychurchill.CityWorld.integration.mtr.MtrStations.headwayOverride() == 0

@@ -708,9 +708,10 @@ public record CityWorldSettingsData(
      */
     public record Transit(java.util.Optional<Boolean> bypassStations, java.util.Optional<Boolean> looseIntercity,
             java.util.Optional<Boolean> intercityTurnBack, java.util.Optional<Integer> pocketSpeed,
-            java.util.Optional<String> hubKit, TransitCapacity capacity) {
+            java.util.Optional<String> hubKit, TransitCapacity capacity, Timetable timetable) {
         public static final Transit DEFAULT = new Transit(java.util.Optional.empty(), java.util.Optional.empty(),
-                java.util.Optional.empty(), java.util.Optional.empty(), java.util.Optional.empty(), TransitCapacity.DEFAULT);
+                java.util.Optional.empty(), java.util.Optional.empty(), java.util.Optional.empty(), TransitCapacity.DEFAULT,
+                Timetable.DEFAULT);
 
         /**
          * {@code hubKit} (7.4 station kits, off unless set): the name of a station kit folder under
@@ -725,8 +726,41 @@ public record CityWorldSettingsData(
                 Codec.BOOL.optionalFieldOf("intercityTurnBack").forGetter(Transit::intercityTurnBack),
                 Codec.intRange(10, 300).optionalFieldOf("pocketSpeed").forGetter(Transit::pocketSpeed),
                 Codec.STRING.optionalFieldOf("hubKit").forGetter(Transit::hubKit),
-                TransitCapacity.CODEC.optionalFieldOf("capacity", TransitCapacity.DEFAULT).forGetter(Transit::capacity)
+                TransitCapacity.CODEC.optionalFieldOf("capacity", TransitCapacity.DEFAULT).forGetter(Transit::capacity),
+                Timetable.CODEC.optionalFieldOf("timetable", Timetable.DEFAULT).forGetter(Transit::timetable)
         ).apply(i, Transit::new));
+    }
+
+    /**
+     * How CityWorld's MTR train depots get their departures. {@code mode}: {@code frequency} (the default, and the only
+     * behaviour before this setting) sends each depot an hourly frequency from the headway and capacity settings;
+     * {@code clock_face} applies a periodic timetable from {@code planFile}, a file name (no folders) in the world's
+     * {@code data/} folder written by {@code scripts/mtrnet}. Only the depots the plan names change; a plan that does
+     * not match the world is reported and leaves every depot on its frequency. {@code /cityworld trains timetable}.
+     */
+    public record Timetable(String mode, String planFile) {
+        public static final String FREQUENCY = "frequency", CLOCK_FACE = "clock_face";
+        public static final String DEFAULT_PLAN_FILE = "cityworld_mtr_timetable.json";
+        public static final Timetable DEFAULT = new Timetable(FREQUENCY, DEFAULT_PLAN_FILE);
+        private static final java.util.regex.Pattern BASENAME = java.util.regex.Pattern.compile("[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}[.]json");
+        public static final Codec<Timetable> CODEC = RecordCodecBuilder.create(i -> i.group(
+                Codec.STRING.validate(v -> FREQUENCY.equals(v) || CLOCK_FACE.equals(v)
+                        ? com.mojang.serialization.DataResult.success(v)
+                        : com.mojang.serialization.DataResult.error(() -> "Expected timetable mode frequency or clock_face"))
+                        .optionalFieldOf("mode", FREQUENCY).forGetter(Timetable::mode),
+                Codec.STRING.validate(v -> validPlanFile(v)
+                        ? com.mojang.serialization.DataResult.success(v)
+                        : com.mojang.serialization.DataResult.error(() -> "Expected a .json file name in the world's data folder"))
+                        .optionalFieldOf("planFile", DEFAULT_PLAN_FILE).forGetter(Timetable::planFile)
+        ).apply(i, Timetable::new));
+
+        public static boolean validPlanFile(String name) {
+            return name != null && BASENAME.matcher(name).matches() && !name.contains("..");
+        }
+
+        public boolean clockFace() {
+            return CLOCK_FACE.equals(mode);
+        }
     }
 
     /** Optional timetable limits. A zero pocket budget or metro headway keeps the legacy policy. */

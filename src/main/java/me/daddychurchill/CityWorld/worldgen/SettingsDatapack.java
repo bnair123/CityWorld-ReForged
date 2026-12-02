@@ -262,6 +262,11 @@ public final class SettingsDatapack {
         capacity.addProperty("metroHeadway", limits.metroHeadway());
         JsonObject transit = new JsonObject();
         transit.add("capacity", capacity);
+        var plan = c.transit().timetable();
+        JsonObject timetable = new JsonObject();
+        timetable.addProperty("mode", plan.mode());
+        timetable.addProperty("planFile", plan.planFile());
+        transit.add("timetable", timetable);
         cities.add("transit", transit);
         root.add("cities", cities);
 

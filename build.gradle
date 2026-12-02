@@ -254,3 +254,33 @@ tasks.register('mtrCapacityChecks') {
     }
 }
 tasks.named('check') { dependsOn('mtrCapacityChecks') }
+
+// The clock-face timetable contract (MtrTimetablePlan, MtrTimetableRecord): parsing, slots, record round-trip.
+// Gson (Minecraft's own library) is the only dependency besides CityWorld's classes.
+def timetableCheckLibraries = configurations.compileClasspath.filter { it.name.startsWith('gson-') }
+def compileMtrTimetableChecks = tasks.register('compileMtrTimetableChecks', JavaCompile) {
+    source = files('scripts/mtrnet/MtrTimetableChecks.java')
+    classpath = sourceSets.main.output.classesDirs + timetableCheckLibraries
+    destinationDirectory = layout.buildDirectory.dir('classes/mtrTimetableChecks')
+    javaCompiler = tasks.named('compileJava', JavaCompile).flatMap { it.javaCompiler }
+}
+
+def timetableContract = file('scripts/mtrnet/testdata/timetable-contract.json')
+tasks.register('mtrTimetableChecks') {
+    dependsOn(compileMtrTimetableChecks)
+    inputs.file(timetableContract)
+    doLast {
+        if (timetableCheckLibraries.files.isEmpty())
+            throw new GradleException('Gson is not on the compile classpath')
+        def classes = files(compileMtrTimetableChecks.get().destinationDirectory, sourceSets.main.output.classesDirs) + timetableCheckLibraries
+        new URLClassLoader(classes.files.collect { it.toURI().toURL() } as URL[],
+                ClassLoader.getPlatformClassLoader()).withCloseable { loader ->
+            try {
+                loader.loadClass('me.daddychurchill.CityWorld.integration.mtr.MtrTimetableChecks').getMethod('run', String).invoke(null, timetableContract.absolutePath)
+            } catch (java.lang.reflect.InvocationTargetException e) {
+                throw new GradleException('MtrTimetableChecks: ' + e.cause, e.cause)
+            }
+        }
+    }
+}
+tasks.named('check') { dependsOn('mtrTimetableChecks') }

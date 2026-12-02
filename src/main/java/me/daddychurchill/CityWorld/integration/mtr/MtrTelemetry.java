@@ -32,6 +32,10 @@ import net.neoforged.neoforge.event.tick.ServerTickEvent;
  * {@code cityworld-mtr-telemetry-<epoch ms>.jsonl}, keeping all of them. About 150 bytes a train a sample: a 370-train
  * network at a 10-tick period writes roughly 400 MB an hour. Read by {@code scripts/mtrnet}; see
  * docs/NETWORK-MEASUREMENT.md on master.
+ * <p>
+ * A train of a depot under a verified clock-face timetable ({@link MtrTimetables}) has its events tagged with
+ * {@code plan} (the plan's SHA-256), {@code siding}, {@code departureIndex} and {@code slot}: the siding departure it
+ * is working, as UTC ms of the day, read from the siding's own list in the same sample.
  */
 final class MtrTelemetry {
     private static final long MAX_BYTES = 64L * 1024 * 1024;
@@ -44,16 +48,20 @@ final class MtrTelemetry {
     private Map<String, Map<Long, Train>> previous = new HashMap<>();
     private Method clock, reversed, extraDepotId, thisRouteId, nextPlatformId, savedRailId,
             pathStart, pathEnd, platformDwell, px, py, pz;
-    private Field platformStart, platformEnd, repeat;
+    private Field platformStart, platformEnd, repeat, sidingDepartures;
+    private Method departureIndex, sidingId;
 
     private record Train(long id, String depot, long depotId, String route, long dev, double speed,
             List<Double> pos, List<Long> rail, Long platform, Long next,
-            boolean held, boolean active, boolean reversed, long heldSince) {
+            boolean held, boolean active, boolean reversed, long heldSince, Scheduled scheduled) {
         Map<String, Object> json() {
             return object("id", id, "depot", depot, "depotId", depotId, "route", route, "dev", dev,
                     "speed", speed, "pos", pos, "rail", rail, "platform", platform, "next", next, "held", held);
         }
     }
+
+    /** The clock-face departure a train is working: plan hash, siding, index into its list, the slot (ms of day). */
+    private record Scheduled(String plan, long siding, long index, Long slot) {}
 
     private MtrTelemetry(int period) {
         this.period = period;
@@ -146,7 +154,7 @@ final class MtrTelemetry {
                 for (var entry : ((Map<?, ?>) vehicleIdMap.get(siding)).entrySet()) {
                     long id = (Long) entry.getKey();
                     Train old = before.get(id);
-                    Train train = sample(id, entry.getValue(), depot, platforms, old, ms);
+                    Train train = sample(id, entry.getValue(), siding, depot, platforms, old, ms);
                     samples.add(train.json());
                     after.put(id, train);
                     changes(events, dim, ms, wall, platforms, old, train);
@@ -175,7 +183,7 @@ final class MtrTelemetry {
         previous = current;
     }
 
-    private Train sample(long id, Object vehicle, String depot, Map<?, ?> platforms, Train old, long ms)
+    private Train sample(long id, Object vehicle, Object siding, String depot, Map<?, ?> platforms, Train old, long ms)
             throws Exception {
         Object data = extra.get(vehicle);
         boolean active = (Boolean) onRoute.invoke(vehicle);
@@ -207,10 +215,27 @@ final class MtrTelemetry {
         Object headAndTilt = segment == null ? null : head.invoke(vehicle);
         Object pos = headAndTilt == null ? null : headPosition.invoke(headAndTilt);
         long heldSince = held && old != null && old.held ? old.heldSince : ms;
-        return new Train(id, depot, (Long) extraDepotId.invoke(data), route, deviation.getLong(vehicle), sp * 1000,
+        long depotId = (Long) extraDepotId.invoke(data);
+        return new Train(id, depot, depotId, route, deviation.getLong(vehicle), sp * 1000,
                 pos == null ? null : List.of((Double) vecX.invoke(pos), (Double) vecY.invoke(pos), (Double) vecZ.invoke(pos)),
                 segment == null ? null : ends(pathStart.invoke(segment), pathEnd.invoke(segment)),
-                platform, next, held, active, (Boolean) reversed.invoke(vehicle), heldSince);
+                platform, next, held, active, (Boolean) reversed.invoke(vehicle), heldSince,
+                scheduled(vehicle, siding, depotId));
+    }
+
+    private Scheduled scheduled(Object vehicle, Object siding, long depotId) throws ReflectiveOperationException {
+        MtrTimetables.Tag tag = MtrTimetables.tag;
+        if (tag == null || !tag.depots().contains(depotId))
+            return null;
+        if (departureIndex == null) {
+            departureIndex = vehicle.getClass().getMethod("getDepartureIndex");
+            sidingId = siding.getClass().getMethod("getId");
+            sidingDepartures = open(siding.getClass().getDeclaredField("departures"));
+        }
+        long index = ((Number) departureIndex.invoke(vehicle)).longValue();
+        List<?> departures = (List<?>) sidingDepartures.get(siding);
+        Long slot = index >= 0 && index < departures.size() ? ((Number) departures.get((int) index)).longValue() : null;
+        return new Scheduled(tag.hash(), (Long) sidingId.invoke(siding), index, slot);
     }
 
     private static Long platformId(Map<?, ?> platforms, Object id) {
@@ -244,7 +269,16 @@ final class MtrTelemetry {
     }
 
     private static Map<String, Object> event(String type, String dim, long ms, long wall, Train train) {
-        return object("t", type, "dim", dim, "ms", ms, "wall", wall, "train", train.id, "depot", train.depot);
+        Map<String, Object> event = object("t", type, "dim", dim, "ms", ms, "wall", wall, "train", train.id,
+                "depot", train.depot);
+        if (train.scheduled != null) {
+            event.put("depotId", train.depotId);
+            event.put("plan", train.scheduled.plan());
+            event.put("siding", train.scheduled.siding());
+            event.put("departureIndex", train.scheduled.index());
+            event.put("slot", train.scheduled.slot());
+        }
+        return event;
     }
 
     private static void platformEvent(StringBuilder out, Map<String, Object> event, Map<?, ?> platforms,

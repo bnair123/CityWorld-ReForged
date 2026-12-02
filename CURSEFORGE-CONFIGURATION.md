@@ -303,6 +303,15 @@ a region.
 
 Both caps have a minimum frequency of 1 (200 seconds). The server reports any pocket demand that remains above budget at that floor. Use `/cityworld trains caps` to see the last calculation.
 
+### `cities.transit.timetable`
+
+| Setting | Default | Effect |
+|---|---|---|
+| `mode` | `frequency` | `frequency` keeps today's behaviour: each depot sends trains at its MTR frequency. `clock_face` dispatches the depots a plan names at fixed times of day, repeating every cycle. |
+| `planFile` | `cityworld_mtr_timetable.json` | The plan, a file name in the world's `data/` folder (no directories). It is made by `scripts/mtrnet` (`cli.py timetable`). |
+
+In `clock_face` mode the server checks the plan against the live MTR network about 20 seconds after it starts. It then sets each planned depot to real-time departures, reads the sidings back, and saves what it applied in `data/cityworld_mtr_timetable_applied.json`. A plan that does not match the network is not applied, and every depot keeps its frequency. Depots in a plan are left out of `/cityworld trains headway`, frequency sync and the capacity caps. The rest of the network keeps its frequencies. Use `/cityworld trains timetable` (`status`, `reload`, `off`) to see the plan, read it again, or give the depots back their frequencies. Platform dwell times are not changed in this version.
+
 ### `naming` — your own villager, street and place names
 
 Each list is empty by default (= keep the built-in hundreds). List your own to **replace** a list, or

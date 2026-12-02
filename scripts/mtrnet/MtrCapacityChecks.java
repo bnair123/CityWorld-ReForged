@@ -32,6 +32,15 @@ public final class MtrCapacityChecks {
         require(unlimited.applied == 8 && unlimited.fleetShortfall.isEmpty(), "unlimited fleet has no ceiling");
         require(MtrCapacity.limitTurns(List.of(shortFleet), 0.3).applied().get(POCKET) == 2,
                 "report actual load when a pocket still exceeds budget at f=1");
+
+        // A clock-face depot's departures are fixed: they load the pocket but only frequency services are trimmed.
+        var clockFace = service(6, false, 4, 5000, 1, 2);
+        clockFace.fixed = true;
+        clockFace.limitFleet();
+        var frequency = service(7, false, 4, 500, 5, 2);
+        var shared = MtrCapacity.limitTurns(List.of(clockFace, frequency), 1.2);
+        require(clockFace.applied == 4 && clockFace.fleet.isEmpty(), "a fixed service is neither fleet- nor pocket-trimmed");
+        require(frequency.applied == 1 && shared.applied().get(POCKET) == 10, "frequency service absorbs the cut");
     }
 
     private static MtrCapacity.Service service(long id, boolean fast, int frequency, double seconds,

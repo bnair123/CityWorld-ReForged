@@ -320,6 +320,10 @@ public class CityWorldChunkGenerator extends ChunkGenerator {
         return citiesConfig().transit().capacity();
     }
 
+    public CityWorldSettingsData.Timetable transitTimetable() {
+        return citiesConfig().transit().timetable();
+    }
+
     public boolean isVanillaTerrain() {
         return vanillaTerrain();
     }
