@@ -474,6 +474,10 @@
   },
   "points": [
     {
+      "id": "uniform-4",
+      "turnsPerMin": 4
+    },
+    {
       "id": "uniform-5",
       "turnsPerMin": 5
     },
@@ -488,10 +492,6 @@
     {
       "id": "uniform-8",
       "turnsPerMin": 8
-    },
-    {
-      "id": "uniform-9",
-      "turnsPerMin": 9
     }
   ]
 }

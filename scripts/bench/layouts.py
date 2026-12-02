@@ -252,7 +252,7 @@ def loop(speed=60):
     t.rail("through-e-south", (248, 2, WEST), (184, 2, WEST), LINK, signal=NODE)
     loop_rails = ["loop-div", "loop-q", "loop-run", "loop-arc1", "loop-arc2", "loop-back"]
     places = [place(t, "loop", "loop-div", "loop-back", own=loop_rails, pre=["through-w"] + [f"in{c}" for c in LANES])]
-    return lane_manifest(f"t1-loop-{speed}", "loop", speed, t, lane_list, places, [5, 6, 7, 8, 9],
+    return lane_manifest(f"t1-loop-{speed}", "loop", speed, t, lane_list, places, [4, 5, 6, 7, 8],
                          "04 balloon loop at 60 km/h: past the platforms the southbound track swings round "
                          "(radius 30) and returns as the northbound one, touching it at node Q (184,2); a turn is a "
                          "train completing the loop (no reversal)")
