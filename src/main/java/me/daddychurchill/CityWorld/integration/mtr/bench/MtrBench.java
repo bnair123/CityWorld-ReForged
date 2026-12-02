@@ -33,7 +33,8 @@ import java.util.UUID;
 /** Driver for a marked, fresh flat world. All MTR writes use its existing message queue. */
 public final class MtrBench {
     private static final long DAY = 86_400_000, LEAD = 45_000, PILOT_INTERVAL = 360_000;
-    private static final String DIMENSION = "minecraft:overworld";
+    /** MTR's simulator (and telemetry) id for the overworld: a slash where the resource location has a colon. */
+    private static final String DIMENSION = "minecraft/overworld";
 
     private final JsonObject report = new JsonObject();
     private final Map<String, MtrRails.Rail> rails = new LinkedHashMap<>();

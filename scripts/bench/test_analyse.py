@@ -7,7 +7,7 @@ from tempfile import TemporaryDirectory
 
 from analyse import analyse_run, capacity_patch
 
-DIM = "minecraft:overworld"
+DIM = "minecraft/overworld"
 SPEED = "4.1.0-beta.2"
 RAILS = ["preEntry", "entry", "pocket", "exit", "sink"]
 EDGES = {name: [i, 65, 0, i + 1, 65, 0] for i, name in enumerate(RAILS)}
