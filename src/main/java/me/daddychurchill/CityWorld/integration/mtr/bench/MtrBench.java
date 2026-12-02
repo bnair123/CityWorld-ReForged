@@ -665,8 +665,13 @@ public final class MtrBench {
             }
             for (Slot slot : ledger.values()) {
                 if (slot.vehicle != null && !slot.json.has("returnMs") && !slot.json.has("vanishedMs")) {
-                    if (!vehicles.containsValue(slot.vehicle))
-                        slot.json.addProperty("vanishedMs", time);
+                    if (!vehicles.containsValue(slot.vehicle)) {
+                        // a short depot path can end the duty between two samples: MTR removes the train before it
+                        // is ever seen off its route. Once its rear has cleared the turn place, that is a return.
+                        if (slot.json.has("rearClearMs"))
+                            slot.json.addProperty("returnedUnseen", true);
+                        slot.json.addProperty(slot.json.has("rearClearMs") ? "returnMs" : "vanishedMs", time);
+                    }
                     else if (!(Boolean) view.call(slot.vehicle, "getIsOnRoute"))
                         slot.json.addProperty("returnMs", time);
                 }
